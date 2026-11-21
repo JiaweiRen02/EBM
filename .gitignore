@@ -221,3 +221,33 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Continual Learning Bench
+__pycache__/
+*.log
+.DS_Store
+web_app/frontend/node_modules/
+web_app/frontend/dist/
+web_app/collaborators.json
+web_app/sessions.json
+web_app/sessions.json.migrated
+web_app/sessions/
+.claude/
+.env
+logs/
+.codex/
+
+# Large data files — downloaded/built locally
+data/codebase_adaptation/dev/
+data/database_exploration/amazon_reviews_2023/
+data/database_exploration/office_products.db
+data/database_exploration/products.db
+data/database_exploration/products_drifted.db
+data/database_exploration/products_drifted_seed*.db
+data/database_exploration/QUESTION_REVIEW.md
+data/database_exploration/QUIRKS_REPORT.md
+data/database_exploration/QUIRKS_REPORT.json
+scratchpad/
+*.egg-info/
+tmp/
+.pi
