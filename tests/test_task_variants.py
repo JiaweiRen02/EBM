@@ -137,6 +137,17 @@ class TaskVariantsTests(unittest.TestCase):
                         SimpleNamespace(chips=task.starting_chips - 5),
                     ],
                 )
+                task._opponent_actions_since_last_query = [
+                    {
+                        "player": "opponent",
+                        "street": "PREFLOP",
+                        "action": "FOLD",
+                        "amount": None,
+                        "chips_delta": 0,
+                        "bet_to": 5,
+                        "chips_to_call_before": 5,
+                    }
+                ]
                 task.system_folded = False
                 task.bot_folded = True
             else:
@@ -175,6 +186,15 @@ class TaskVariantsTests(unittest.TestCase):
 
         self.assertFalse(result.done)
         self.assertIn("Hand 1 complete:", result.observation.content)
+        [automatic] = result.observation.metadata["auto_resolved_hands"]
+        self.assertNotEqual(
+            automatic["instance_id"], result.instance_outcome.instance_id
+        )
+        self.assertIn("Hand 2 complete:", automatic["feedback"])
+        self.assertEqual(
+            result.observation.content.count("Final opponent actions: PREFLOP: FOLD"), 1
+        )
+        self.assertEqual(automatic["terminal_opponent_actions"][0]["action"], "FOLD")
         self.assertEqual(call_count[0], 2)
 
     def test_poker_rollout_continues_after_zero_chip_hand(self):

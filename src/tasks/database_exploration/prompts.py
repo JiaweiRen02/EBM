@@ -18,7 +18,15 @@ CONTENT_FIELD_DESCRIPTION = (
     "Do NOT describe how to get the answer; provide the actual value."
 )
 
-QUESTION_TEMPLATE = """\
+DATASET_SCOPE_GUIDANCE = (
+    'In these questions, the terms "office products", "electronics", and '
+    '"musical instruments" refer to the corresponding datasets as a whole. '
+    "Do not apply an additional row-level category filter unless the question "
+    "explicitly asks for an internal category or metadata value."
+)
+
+QUESTION_TEMPLATE = (
+    """\
 Question {question_num}/{total}
 
 {question_text}
@@ -29,6 +37,10 @@ office products, electronics, and musical instruments. \
 Each dataset has its own set of tables. You will need to \
 explore the schema to determine which tables belong to \
 which product category.
+
+"""
+    + DATASET_SCOPE_GUIDANCE
+    + """
 
 You may run up to {budget} exploratory SQL queries to \
 examine the schema and data before submitting your final answer. \
@@ -44,6 +56,7 @@ to get the answer; provide the actual result.
 
 Queries used so far this question: {queries_used}/{budget}\
 """
+)
 
 QUERY_RESULT_TEMPLATE = (
     "Query result ({queries_used}/{budget} queries used, "

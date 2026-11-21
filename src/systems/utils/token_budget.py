@@ -36,13 +36,13 @@ def get_model_context_window(model: str) -> int:
 
 def resolve_context_token_limit(
     model: str,
-    configured_max_tokens: int | None,
+    configured_context_token_limit: int | None,
     *,
     buffer_tokens: int = DEFAULT_CONTEXT_BUFFER_TOKENS,
 ) -> int:
     """Resolve an ICL context limit, applying a safety buffer by default."""
-    if configured_max_tokens is not None:
-        return configured_max_tokens
+    if configured_context_token_limit is not None:
+        return configured_context_token_limit
     try:
         return max(1, get_model_context_window(model) - max(0, buffer_tokens))
     except ValueError:

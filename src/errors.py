@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from typing import Any
 
 import litellm
@@ -15,6 +16,17 @@ _CONTENT_POLICY_BAD_REQUEST_SUBSTRINGS = (
     "content policy violation",
     "flagged as potentially violating our usage policy",
     "your prompt was flagged",
+)
+
+_CONTENT_POLICY_FINISH_REASONS = frozenset(
+    {
+        "blocked",
+        "content_filter",
+        "content_filtered",
+        "guardrail_intervened",
+        "refusal",
+        "safety",
+    }
 )
 
 
@@ -194,6 +206,48 @@ def as_provider_refusal(
         "Provider refusal: kind=%s model=%s prompt_chars=%s prompt_digest=%s",
         refusal.kind,
         refusal.model,
+        refusal.prompt_chars,
+        refusal.prompt_digest,
+    )
+    return refusal
+
+
+def provider_refusal_from_finish_reason(
+    finish_reason: Any,
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+    messages: Any = None,
+) -> ProviderRefusalError | None:
+    """Normalize provider safety stop reasons returned in successful envelopes.
+
+    Some provider adapters return a normal response object instead of raising a
+    content-policy exception.  Detect those responses before their placeholder
+    content (often ``{}``) reaches structured-output validation.
+    """
+
+    if not isinstance(finish_reason, str):
+        return None
+    normalized_reason = re.sub(r"[\s-]+", "_", finish_reason.strip().lower())
+    if normalized_reason not in _CONTENT_POLICY_FINISH_REASONS:
+        return None
+
+    refusal = ProviderRefusalError(
+        kind="content_policy",
+        message=(
+            "Provider response was blocked by a content policy "
+            f"(finish_reason={finish_reason!r})."
+        ),
+        provider=provider,
+        model=model,
+    )
+    refusal.prompt_digest, refusal.prompt_chars = _summarize_messages(messages)
+    logger.warning(
+        "Provider refusal response: kind=%s model=%s finish_reason=%s "
+        "prompt_chars=%s prompt_digest=%s",
+        refusal.kind,
+        refusal.model,
+        finish_reason,
         refusal.prompt_chars,
         refusal.prompt_digest,
     )

@@ -40,6 +40,14 @@ class ICLSystem(ContinualLearningSystem):
     LLM sees feedback in context.
     """
 
+    @classmethod
+    def for_task(cls, task_name: str) -> type:
+        if task_name in ("database_exploration", "exploitable_poker"):
+            from .stream import StreamICL
+
+            return StreamICL
+        return cls
+
     def __init__(
         self,
         model: str = "gpt-5",

@@ -24,6 +24,7 @@ from ..interface import (
 from ..trace_metrics import attach_interaction_metrics_to_outcomes
 from ..trace_storage import TraceRecorder, _atomic_write_json
 from ..usage import summarize_usage_events
+from ..registry import system_for_task
 from .common import (
     BaselineSuccess,
     drain_baseline_futures,
@@ -318,6 +319,7 @@ def run_baseline(
 
     Returns the same 4-tuple as ``run_single``.
     """
+    system_class = system_for_task(system_class, task_name)
     merged_params = {**task_params, **(baseline_task_params or {})}
     can_parallelize = task_accepts_parallel_execution(task_class, system_class)
     try:

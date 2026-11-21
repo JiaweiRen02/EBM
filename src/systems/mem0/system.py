@@ -65,6 +65,14 @@ class Mem0VectorSystem(ContinualLearningSystem):
     most relevant memories which are injected into the prompt.
     """
 
+    @classmethod
+    def for_task(cls, task_name: str) -> type:
+        if task_name in ("database_exploration", "exploitable_poker"):
+            from .stream import StreamMem0
+
+            return StreamMem0
+        return cls
+
     def __init__(
         self,
         model: str = "openai/gpt-5",

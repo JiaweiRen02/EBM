@@ -5,6 +5,7 @@ Task runner orchestration for continual learning benchmark loops.
 from __future__ import annotations
 
 from datetime import datetime
+from uuid import uuid4
 import logging
 import time
 from typing import Any, Optional
@@ -238,6 +239,23 @@ def run_task(
     require_query_instance_identity(query, context=query_context)
     if reset_system:
         system.reset()
+    run_group_id = trace_recorder.run_group_id if trace_recorder else str(uuid4())
+
+    def configure_system(current_query: Query) -> None:
+        configure_trace = getattr(system, "configure_local_trace_context", None)
+        if configure_trace is not None:
+            run_index = trace_recorder.run_index if trace_recorder else None
+            configure_trace(
+                task_name=task.name,
+                phase=phase,
+                run_group_id=run_group_id,
+                run_index=run_index if phase != "baseline" else None,
+                instance_index=current_query.instance_index
+                if phase == "baseline"
+                else None,
+            )
+
+    configure_system(query)
     system.consume_usage_events()
     logger.debug(
         "started",
@@ -520,6 +538,7 @@ def run_task(
                 step_result.observation
             ):
                 system.reset()
+                configure_system(next_query)
                 system.consume_usage_events()
             query = next_query
 

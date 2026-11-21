@@ -13,7 +13,12 @@ class TaskRolloutTests(unittest.TestCase):
         schedules = list_task_schedules("exploitable_poker")
         self.assertEqual(
             [schedule.id for schedule in schedules],
-            ["calling_station_then_fit_or_fold", "default", "quick_test"],
+            [
+                "calling_station_then_fit_or_fold",
+                "default",
+                "quick_test",
+                "three_opponents_60",
+            ],
         )
 
     def test_bsm_rollout_reset_rebinds_first_stage(self):

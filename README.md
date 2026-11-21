@@ -2,7 +2,39 @@
 
 EBM is a memory method for continual learning. This repository builds on [Continual Learning Bench](https://github.com/pgasawa/continual-learning-bench) and includes the benchmark harness at the repository root.
 
-[Quickstart](#quickstart) · [Tasks](src/tasks/) · [Systems](src/systems/) · [Original benchmark README](agent_docs/continual-learning-bench.md)
+[Quickstart](#quickstart) · [Tasks](src/tasks/) · [Systems](src/systems/) · [Table 1 results](results/table1/README.md) · [Original benchmark README](agent_docs/continual-learning-bench.md)
+
+## Running the memory systems
+
+| System | Database exploration | Exploitable Poker | Other benchmark tasks |
+| --- | --- | --- | --- |
+| `ebm` | Claims validated against SQL evidence | Opponent claims validated against completed hands | Unsupported |
+| `icl` | Complete-question FIFO | Complete-hand FIFO | Upstream ICL |
+| `ace` | Cross-question playbook | Cross-hand playbook | Upstream ACE |
+| `mem0` | Cross-question memory store | Cross-hand memory store | Upstream Mem0 |
+| `dc` | Cheatsheet updated after each question | Cheatsheet updated after each hand | Unsupported |
+| `proposition-list` | Propose, immediately verify and edit propositions | Unsupported | Unsupported |
+
+From the repository root, install the task dependencies, activate the environment and prepare the database. Add `--extra mem0` to the sync command when using Mem0. Set the credentials for your chosen model provider before running a benchmark.
+
+```bash
+uv sync --locked --extra poker
+source .venv/bin/activate
+clbench setup database_exploration
+clbench list
+clbench inspect system ebm --task database_exploration
+clbench inspect system ebm --task exploitable_poker
+clbench run database_exploration --schedule default --system ebm --system.model openai/gpt-5
+clbench run exploitable_poker --schedule three_opponents_60 --system ebm --system.model openai/gpt-5
+```
+
+On DB and Poker, the public methods default to `--system.context-token-limit 120000`, `--system.max-tokens 40000` and `--system.reasoning-effort medium`. ICL enables ReAct with `--system.react true` (default `false`). The Table 1 ReAct runs used `litellm_chat` and retained 40 complete questions on DB or 30 complete hands on Poker. [ICL commands and history format](src/systems/icl/README.md)
+
+Append `--dry-run` to inspect the resolved configuration. For DB, `default` runs 20 questions before migration and 20 after. The `no_drift` and `learning_reuse` schedules each run the original 30 questions in a different order on the same database. [DB schedule details](src/tasks/database_exploration/README.md#variants-and-schedules)
+
+The Poker schedule `three_opponents_60` runs 20 hands each against Tom, Alex and Adam, using seeds 42, 43 and 45. It defaults to five fixed-order replicates. Stacks reset each hand and the system retains its memory across opponents. The original 120-hand `default` and short `quick_test` schedules are also available. Every system receives the final public opponent actions in the task's feedback text.
+
+[EBMSystem](src/systems/ebm/system.py) runs a single proposer, validator and solver pipeline. The [database adapter](src/systems/ebm/database.py) can spend a query to verify a hypothesis and receives the task's schema-change notifications. The [Poker adapter](src/systems/ebm/poker.py) gathers evidence from completed hands and updates memory before the next hand's first decision. On DB, a drift notification marks supported claims and hypotheses `STALE` by default when the validator is enabled. Pass `--system.enable-stale false` to disable this transition. Both tasks default to a history window of 20 complete instances. Use `--system.temperature` to set the sampling temperature for all three roles on either task. The Poker validator defaults to checking only the cited evidence. Set `--system.validator-cited-evidence-only false` to include other observations of the same opponent. Each proposer receives citable evidence. The proposer and solver see factual trajectories, while the run artifacts retain proposals, evidence and validation decisions for inspection.
 
 ## Continual Learning Bench
 

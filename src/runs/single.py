@@ -23,6 +23,7 @@ from ..interface import (
     run_task,
 )
 from ..logging_utils import bind_logging_context
+from ..registry import system_for_task
 from ..trace_storage import TraceRecorder, build_trace_output_path
 from .common import build_blocked_task_result, filter_init_params
 
@@ -85,7 +86,7 @@ def run_single(
                         )
                 else:
                     task.prepare_run(derived_run_index)
-            system = system_class(**system_params)
+            system = system_for_task(system_class, task_name)(**system_params)
             system.reset()
             task_brief = task.get_agent_brief()
             trace_task_params = dict(task_params)

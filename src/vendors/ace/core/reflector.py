@@ -24,6 +24,8 @@ class Reflector:
         model: str,
         max_tokens: int = 4096,
         model_kwargs: Optional[Dict[str, Any]] = None,
+        retries_on_timeout: int = 1000,
+        retry_all_errors: bool = False,
     ):
         """
         Initialize the Reflector agent.
@@ -39,6 +41,8 @@ class Reflector:
         self.model = model
         self.max_tokens = max_tokens
         self.model_kwargs = model_kwargs or {}
+        self.retries_on_timeout = retries_on_timeout
+        self.retry_all_errors = retry_all_errors
 
     def reflect(
         self,
@@ -101,6 +105,8 @@ class Reflector:
             log_dir=log_dir,
             use_json_mode=use_json_mode,
             extra_api_params=self.model_kwargs,
+            retries_on_timeout=self.retries_on_timeout,
+            retry_all_errors=self.retry_all_errors,
         )
 
         try:

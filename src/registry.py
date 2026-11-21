@@ -77,7 +77,7 @@ def register_task(name: str) -> Callable:
     return decorator
 
 
-def get_system_class(name: str) -> Type:
+def get_system_class(name: str, task_name: str | None = None) -> Type:
     """Get a system class by name, lazy-importing its module on demand."""
     module_map = _discover_system_modules()
     if name not in SYSTEMS_REGISTRY:
@@ -92,7 +92,23 @@ def get_system_class(name: str) -> Type:
             raise KeyError(
                 f"System '{name}' not found. Available systems: {list_systems()}"
             )
-    return SYSTEMS_REGISTRY[name]
+    cls = SYSTEMS_REGISTRY[name]
+    if task_name is None:
+        task_name = getattr(cls, "default_task", None)
+    if task_name is not None:
+        return system_for_task(cls, task_name)
+    return cls
+
+
+def system_for_task(cls: type, task_name: str) -> type:
+    """Select a registered system's task-specific implementation and CLI signature."""
+    supported = getattr(cls, "supported_tasks", None)
+    if supported is not None and task_name not in supported:
+        raise ValueError(
+            f"{cls.__name__} supports {', '.join(supported)}; got {task_name}"
+        )
+    select = getattr(cls, "for_task", None)
+    return select(task_name) if select else cls
 
 
 def get_task_class(name: str) -> Type:

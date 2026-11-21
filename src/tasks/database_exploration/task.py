@@ -157,11 +157,11 @@ class DatabaseExploration(ContinualLearningTask):
         self.rollout_schedule_spec: TaskScheduleSpec | None = None
         self._run_index = run_index if run_index is not None else rollout_index
 
-        if self.schedule and not variant:
+        if self.schedule:
             self.rollout_schedule_spec = get_task_schedule(
                 "database_exploration", self.schedule
             )
-            if self.rollout_schedule_spec.stages:
+            if not variant and self.rollout_schedule_spec.stages:
                 stage = self.rollout_schedule_spec.stages[0]
                 if stage.variant:
                     variant = stage.variant
@@ -210,6 +210,33 @@ class DatabaseExploration(ContinualLearningTask):
         # Schema drift config
         variant_config = self.variant_spec.config if self.variant_spec else {}
         self._schema_drift_enabled = bool(variant_config.get("schema_drift", False))
+        self._question_order: list[int] | None = None
+        stages = self.rollout_schedule_spec.stages if self.rollout_schedule_spec else []
+        if any("question_ids" in stage.schedule for stage in stages):
+            if self._schema_drift_enabled:
+                raise ValueError("Explicit question_ids require a no-drift variant.")
+            question_order: list[int] = []
+            for stage in stages:
+                question_ids = stage.schedule.get("question_ids")
+                if (
+                    not isinstance(question_ids, list)
+                    or not question_ids
+                    or any(type(qid) is not int for qid in question_ids)
+                    or len(question_ids) != stage.schedule.get("num_questions")
+                ):
+                    raise ValueError(
+                        "Each ordered stage requires integer question_ids matching "
+                        "its num_questions."
+                    )
+                question_order.extend(question_ids)
+            if len(question_order) != self.num_questions or len(
+                set(question_order)
+            ) != len(question_order):
+                raise ValueError(
+                    "Scheduled question_ids must be unique and match the task's "
+                    "num_questions."
+                )
+            self._question_order = question_order
         self._pre_drift_count = int(variant_config.get("pre_drift_count", 0))
         self._post_drift_count = int(variant_config.get("post_drift_count", 0))
         self._post_drift_questions_path: Path | None = None
@@ -259,6 +286,14 @@ class DatabaseExploration(ContinualLearningTask):
                 seed=self.seed,
                 run_index=self._run_index,
             )
+        elif self._question_order is not None:
+            questions_by_id = {q["question_id"]: q for q in pre_questions}
+            if len(questions_by_id) != len(pre_questions):
+                raise ValueError("Question data contains duplicate question_id values.")
+            missing = set(self._question_order) - questions_by_id.keys()
+            if missing:
+                raise ValueError(f"Scheduled question_ids not found: {sorted(missing)}")
+            self.instances = [questions_by_id[qid] for qid in self._question_order]
         else:
             self.instances = pre_questions[: self.num_questions]
 
@@ -274,6 +309,14 @@ class DatabaseExploration(ContinualLearningTask):
         """Return the query for the currently active question."""
         return self._build_question_query()
 
+    def select_run_instances(self, instance_indices: Optional[list[int]]) -> None:
+        """Select instances and align the live database with the first stage."""
+        super().select_run_instances(instance_indices)
+        if instance_indices:
+            self._sync_stage_context(
+                notify_change=instance_indices[0] == self._pre_drift_count
+            )
+
     def step(self, response: Response) -> TaskStepResult:
         """Process a system response and return observation + next query."""
         observation, done = self.process_response(response)
@@ -281,27 +324,11 @@ class DatabaseExploration(ContinualLearningTask):
         if observation.instance_complete and not done:
             self._sync_stage_context()
 
-        instance_outcome = None
-        if observation.instance_complete and self._question_history:
-            last = self._question_history[-1]
-            step_regret = float(last["regret"])
-            reward = 1 - step_regret / self.max_queries_per_question
-            instance_outcome = InstanceOutcome(
-                instance_id=str(last["question_id"]),
-                instance_index=len(self._question_history) - 1,
-                reward=round(reward, 4),
-                success=last["correct"],
-                raw_metric_name="exploration_regret",
-                raw_metric_value=last.get("regret", last["num_queries"]),
-                raw_metric_higher_is_better=False,
-                metadata={
-                    "num_queries": last["num_queries"],
-                    "num_actions": last.get("num_actions"),
-                    "regret": last.get("regret"),
-                    "difficulty": last["difficulty"],
-                },
-            )
-            self._instance_outcomes.append(instance_outcome)
+        instance_outcome = (
+            self._record_latest_instance_outcome()
+            if observation.instance_complete
+            else None
+        )
 
         next_query = None
         if not done:
@@ -322,6 +349,15 @@ class DatabaseExploration(ContinualLearningTask):
         action = parsed.action.strip().upper()
 
         response_metadata = response.metadata or {}
+        llm_error = response_metadata.get("llm_error")
+        if isinstance(llm_error, dict):
+            return self._handle_answer(
+                "",
+                system_error={
+                    **llm_error,
+                    "zero_credit": bool(llm_error.get("zero_credit", True)),
+                },
+            )
         if response_metadata.get("latency_timeout"):
             return self._handle_answer("", timed_out=True)
 
@@ -546,6 +582,29 @@ class DatabaseExploration(ContinualLearningTask):
             },
         )
 
+    def handle_system_error(
+        self,
+        query: Query,
+        error: Exception,
+    ) -> TaskStepResult:
+        """Score a system-response failure as zero credit and continue."""
+        error_payload = {
+            "error_type": type(error).__name__,
+            "error_message": str(error),
+            "zero_credit": True,
+        }
+        observation, done = self._handle_answer("", system_error=error_payload)
+        if observation.instance_complete and not done:
+            self._sync_stage_context()
+        instance_outcome = self._record_latest_instance_outcome()
+        next_query = None if done else self._build_question_query()
+        return TaskStepResult(
+            observation=observation,
+            next_query=next_query,
+            done=done,
+            instance_outcome=instance_outcome,
+        )
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
@@ -553,10 +612,20 @@ class DatabaseExploration(ContinualLearningTask):
     def _current_question(self) -> dict[str, Any]:
         return self.instances[self._current_question_idx]
 
+    def _display_question_number(self) -> int:
+        """Return the public question number shown in the task prompt."""
+
+        return self._current_question_idx + 1
+
+    def _display_question_total(self) -> int:
+        """Return the public question total shown in the task prompt."""
+
+        return len(self.instances)
+
     def _build_question_query(self) -> Query:
         q = self._current_question()
-        question_num = self._current_question_idx + 1
-        total = len(self.instances)
+        question_num = self._display_question_number()
+        total = self._display_question_total()
         budget = self.max_queries_per_question
 
         prompt = QUESTION_TEMPLATE.format(
@@ -567,6 +636,7 @@ class DatabaseExploration(ContinualLearningTask):
             queries_used=self._queries_this_question,
         )
 
+        environment_changed = self._stage_change_notice is not None
         if self._stage_change_notice:
             prompt = f"{self._stage_change_notice}\n\n{prompt}"
             self._stage_change_notice = None
@@ -582,12 +652,16 @@ class DatabaseExploration(ContinualLearningTask):
             "query_budget": budget,
             "db_path": live_db_path,
         }
+        if environment_changed:
+            metadata["environment_changed"] = True
+        if self.schedule:
+            metadata["schedule"] = self.schedule
 
         return Query(
             prompt=prompt,
             response_schema=DatabaseAction,
             instance_id=str(q["question_id"]),
-            instance_index=self._current_question_idx,
+            instance_index=self.canonical_instance_index(self._current_question_idx),
             metadata=metadata,
         )
 
@@ -622,6 +696,7 @@ class DatabaseExploration(ContinualLearningTask):
         answer: str,
         timed_out: bool = False,
         budget_exceeded: bool = False,
+        system_error: dict[str, Any] | None = None,
     ) -> tuple[Observation, bool]:
         q = self._current_question()
         correct = self._evaluate_answer(answer, q)
@@ -637,6 +712,7 @@ class DatabaseExploration(ContinualLearningTask):
 
         record = {
             "question_id": q["question_id"],
+            "instance_index": self.canonical_instance_index(self._current_question_idx),
             "question": q["question"],
             "difficulty": q.get("difficulty", "unknown"),
             "submitted_answer": answer,
@@ -648,23 +724,27 @@ class DatabaseExploration(ContinualLearningTask):
             "timed_out": timed_out,
             "budget_exceeded": budget_exceeded,
         }
+        if system_error is not None:
+            record["system_error"] = system_error
         self._question_history.append(record)
 
         question_num = self._current_question_idx + 1
 
-        gt_sql = q.get("sql", "N/A").strip()
-
-        if timed_out:
+        if system_error is not None:
+            feedback = (
+                f"Question {question_num} could not be answered because the "
+                "system response failed. Counting this instance as incorrect.\n\n"
+                f"Ground truth answer: {q['answer']}"
+            )
+        elif timed_out:
             feedback = FEEDBACK_TIMEOUT.format(
                 question_num=question_num,
                 ground_truth=q["answer"],
-                ground_truth_sql=gt_sql,
             )
         elif budget_exceeded:
             feedback = FEEDBACK_BUDGET_EXCEEDED.format(
                 question_num=question_num,
                 ground_truth=q["answer"],
-                ground_truth_sql=gt_sql,
             )
         elif correct:
             feedback = FEEDBACK_CORRECT.format(
@@ -677,7 +757,6 @@ class DatabaseExploration(ContinualLearningTask):
                 question_num=question_num,
                 answer=answer,
                 ground_truth=q["answer"],
-                ground_truth_sql=gt_sql,
                 num_queries=self._queries_this_question,
             )
 
@@ -692,6 +771,34 @@ class DatabaseExploration(ContinualLearningTask):
             instance_complete=True,
             metadata={"instance_complete": True},
         ), done
+
+    def _record_latest_instance_outcome(self) -> InstanceOutcome | None:
+        """Append and return the outcome for the newest completed question."""
+        if not self._question_history:
+            return None
+        last = self._question_history[-1]
+        step_regret = float(last["regret"])
+        reward = 1 - step_regret / self.max_queries_per_question
+        metadata = {
+            "num_queries": last["num_queries"],
+            "num_actions": last.get("num_actions"),
+            "regret": last.get("regret"),
+            "difficulty": last["difficulty"],
+        }
+        if "system_error" in last:
+            metadata["system_error"] = last["system_error"]
+        instance_outcome = InstanceOutcome(
+            instance_id=str(last["question_id"]),
+            instance_index=int(last["instance_index"]),
+            reward=round(reward, 4),
+            success=last["correct"],
+            raw_metric_name="exploration_regret",
+            raw_metric_value=last.get("regret", last["num_queries"]),
+            raw_metric_higher_is_better=False,
+            metadata=metadata,
+        )
+        self._instance_outcomes.append(instance_outcome)
+        return instance_outcome
 
     def _execute_sql(self, sql: str) -> str:
         """Execute SQL against the database and return formatted results."""
@@ -816,18 +923,20 @@ class DatabaseExploration(ContinualLearningTask):
     # Schema drift helpers
     # ------------------------------------------------------------------
 
-    def _sync_stage_context(self) -> None:
+    def _sync_stage_context(self, *, notify_change: bool = True) -> None:
         """Check if we've crossed the stage boundary and swap to drifted DB."""
         if not self._schema_drift_enabled or self._drift_applied:
             return
-        if self._current_question_idx >= self._pre_drift_count:
+        canonical_index = self.canonical_instance_index(self._current_question_idx)
+        if canonical_index >= self._pre_drift_count:
             self._swap_to_drifted_db()
             self._drift_applied = True
-            self._stage_change_notice = (
-                "NOTICE: The live database schema or contents may have "
-                "changed since your earlier exploration. Inspect current "
-                "metadata and data before relying on prior assumptions."
-            )
+            if notify_change:
+                self._stage_change_notice = (
+                    "NOTICE: The live database schema or contents may have "
+                    "changed since your earlier exploration. Inspect current "
+                    "metadata and data before relying on prior assumptions."
+                )
 
     def _swap_to_drifted_db(self) -> None:
         """Close the pre-drift connection and reopen against products_drifted.db.

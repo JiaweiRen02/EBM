@@ -90,6 +90,7 @@ def timed_llm_call(
     attempt=1,
     use_json_mode=False,
     extra_api_params=None,
+    retry_all_errors=False,
 ):
     """
     Make a timed LLM call with error handling and retry logic.
@@ -111,9 +112,11 @@ def timed_llm_call(
         max_tokens: Maximum tokens to generate
         log_dir: Directory for detailed logging
         sleep_seconds: Base sleep time between retries
-        retries_on_timeout: Maximum number of retries for timeouts/rate limits/empty responses
+        retries_on_timeout: Maximum total attempts for retryable API failures
         attempt: Current attempt number (for recursive calls)
         use_json_mode: Whether to use JSON mode for structured output
+        retry_all_errors: Whether every API-call exception should consume the retry
+            budget instead of only errors classified as transient
 
     Returns:
         tuple: (response_text, call_info_dict)
@@ -343,9 +346,14 @@ def timed_llm_call(
                     incorrect_response = "INCORRECT_DUE_TO_EMPTY_RESPONSE, INCORRECT_DUE_TO_EMPTY_RESPONSE, INCORRECT_DUE_TO_EMPTY_RESPONSE, INCORRECT_DUE_TO_EMPTY_RESPONSE"
                     return incorrect_response, call_info
 
-            # Retry logic for timeouts, rate limits, and server errors
+            # Retry transient failures, including successful HTTP responses whose
+            # assistant message unexpectedly contains no content.
             if (
-                is_timeout or is_rate_limit or is_server_error
+                is_timeout
+                or is_rate_limit
+                or is_server_error
+                or is_empty_response
+                or retry_all_errors
             ) and attempt < retries_on_timeout:
                 attempt += 1
                 if is_rate_limit:
@@ -356,6 +364,9 @@ def timed_llm_call(
                     base_sleep = sleep_seconds * 1.5  # Moderate delay for server errors
                 elif is_empty_response:
                     error_type = "returned empty response"
+                    base_sleep = sleep_seconds
+                elif retry_all_errors:
+                    error_type = "failed"
                     base_sleep = sleep_seconds
                 else:
                     error_type = "timed out"

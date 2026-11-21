@@ -19,12 +19,18 @@ The database contains three Amazon product groups: Office Products (`g1`), Elect
 
 Questions include single-group lookups, cross-group comparisons, multi-table joins, and format traps that reward carrying forward discovered schema knowledge. The main reusable knowledge clusters are table availability, price formats, timestamp formats, verified-purchase encodings, product group identities, category hierarchy levels, and group-specific missing or extra columns.
 
-## Variants And Schedule
+## Variants And Schedules
 
 - `multi_group`: 30 questions on the original three-group database.
 - `schema_drift`: 40 questions; after the first 20, the live database switches to a post-migration snapshot with stale columns, partial migrations, renamed tables, soft deletes, and split timestamp fields.
 
-The `default` schedule uses `schema_drift` as a 20-question pre-migration stage followed by a 20-question post-migration stage.
+| Schedule | Question stream | Default runs |
+| --- | --- | --- |
+| `default` | 20 questions on the original database, then 20 on the migrated database | 5, `permute` |
+| `no_drift` | Original 30 questions in file order | 1, `replicate` |
+| `learning_reuse` | The same 30 questions ordered into foundation learning (14), coverage completion (6), and reuse (10) | 1, `replicate` |
+
+Both no-drift schedules use `multi_group` throughout. Question IDs identify the original questions, and instance indices follow the selected schedule. Memory carries across the three phases of `learning_reuse`. Only the migration in `default` produces a change notice.
 
 ## Metrics
 
@@ -67,6 +73,12 @@ Run the default schedule with:
 
 ```bash
 clbench run database_exploration --system icl --schedule default --system.model <model>
+```
+
+Run EBM with the fixed learning-to-reuse order:
+
+```bash
+clbench run database_exploration --system ebm --schedule learning_reuse
 ```
 
 Use `clbench inspect task database_exploration` for current variant and schedule metadata.

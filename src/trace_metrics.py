@@ -230,6 +230,14 @@ def build_sequence_signature(
     ]
 
 
+def _outcome_match_id(outcome: dict[str, Any]) -> str:
+    """Return the stateless-baseline identity for one serialized outcome."""
+    match_id = outcome.get("baseline_match_id")
+    if match_id is not None and str(match_id):
+        return str(match_id)
+    return str(outcome["instance_id"])
+
+
 def _validate_rollout_instance_set(
     baseline_ids: set[str],
     rollout_ids: set[str],
@@ -334,11 +342,11 @@ def build_benchmark_aggregate(
         }
 
     baseline_reward_by_id = {
-        str(outcome["instance_id"]): float(outcome["reward"])
+        _outcome_match_id(outcome): float(outcome["reward"])
         for outcome in baseline_outcomes
     }
     baseline_cost_by_id = {
-        str(outcome["instance_id"]): (
+        _outcome_match_id(outcome): (
             None if outcome.get("cost_usd") is None else float(outcome["cost_usd"])
         )
         for outcome in baseline_outcomes
@@ -386,7 +394,7 @@ def build_benchmark_aggregate(
         }
 
     for outcomes in run_outcomes:
-        rollout_ids = {str(outcome["instance_id"]) for outcome in outcomes}
+        rollout_ids = {_outcome_match_id(outcome) for outcome in outcomes}
         _validate_rollout_instance_set(
             baseline_ids,
             rollout_ids,
@@ -405,7 +413,7 @@ def build_benchmark_aggregate(
         matched_baseline_costs: list[float | None] = []
         cost_increases: list[float | None] = []
         for outcome in outcomes:
-            baseline_reward = baseline_reward_by_id.get(str(outcome["instance_id"]))
+            baseline_reward = baseline_reward_by_id.get(_outcome_match_id(outcome))
             if baseline_reward is None:
                 gains.append(None)
                 matched_baseline_rewards.append(None)
@@ -413,7 +421,7 @@ def build_benchmark_aggregate(
                 gains.append(float(outcome["reward"]) - baseline_reward)
                 matched_baseline_rewards.append(baseline_reward)
             rollout_cost = outcome.get("cost_usd")
-            baseline_cost = baseline_cost_by_id.get(str(outcome["instance_id"]))
+            baseline_cost = baseline_cost_by_id.get(_outcome_match_id(outcome))
             matched_baseline_costs.append(baseline_cost)
             if rollout_cost is None or baseline_cost is None:
                 cost_increases.append(None)
@@ -545,10 +553,10 @@ def attach_baseline_to_outcomes(
 ) -> list[dict[str, Any]]:
     """Attach instance-matched baseline reward/cost deltas to rollout outcomes."""
     baseline_by_id = {
-        str(outcome["instance_id"]): outcome for outcome in baseline_outcomes
+        _outcome_match_id(outcome): outcome for outcome in baseline_outcomes
     }
     baseline_ids = set(baseline_by_id)
-    rollout_ids = {str(outcome["instance_id"]) for outcome in outcomes}
+    rollout_ids = {_outcome_match_id(outcome) for outcome in outcomes}
     _validate_rollout_instance_set(
         baseline_ids,
         rollout_ids,
@@ -559,7 +567,7 @@ def attach_baseline_to_outcomes(
 
     enriched: list[dict[str, Any]] = []
     for outcome in outcomes:
-        baseline_outcome = baseline_by_id.get(str(outcome["instance_id"]))
+        baseline_outcome = baseline_by_id.get(_outcome_match_id(outcome))
         if baseline_outcome is None:
             enriched.append(dict(outcome))
             continue

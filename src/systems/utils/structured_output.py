@@ -9,8 +9,9 @@ from typing import Any, Callable, get_args, get_origin
 import litellm
 from pydantic import BaseModel, ValidationError
 
-from ...errors import as_provider_refusal
+from ...errors import as_provider_refusal, provider_refusal_from_finish_reason
 from ...usage import UsageEvent, build_usage_event_from_response
+from .provider_params import apply_reasoning_effort
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,7 @@ _RETRYABLE_BAD_REQUEST_SUBSTRINGS = (
     "could not parse the json body of your request",
     "request contains an invalid argument",
 )
+_RETRYABLE_API_ERROR_SUBSTRINGS = ("unable to get json response",)
 # Policy: every 5xx status is treated as transient, plus the three 4xx codes
 # that the HTTP RFCs and major providers explicitly mark as retryable.
 #
@@ -103,6 +105,34 @@ class _EmptyContentError(Exception):
     """Raised when the LLM returns None content."""
 
 
+class StructuredOutputResponseError(RuntimeError):
+    """A response was received but could not be parsed after all retries.
+
+    ``evidence`` is kept off the human-readable exception message so raw
+    reasoning and provider payloads do not bloat benchmark outcome metadata.
+    Systems with local tracing can persist it as a structured field instead.
+    """
+
+    def __init__(self, cause: Exception, evidence: dict[str, Any]):
+        super().__init__(str(cause))
+        self.original_error_type = type(cause).__name__
+        self.evidence = evidence
+
+
+def get_structured_output_evidence(exc: BaseException) -> dict[str, Any] | None:
+    """Find structured response evidence on an exception or its cause chain."""
+
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        evidence = getattr(current, "evidence", None)
+        if isinstance(evidence, dict):
+            return evidence
+        current = current.__cause__ or current.__context__
+    return None
+
+
 def is_retryable_llm_exception(exc: Exception) -> bool:
     """Return True when a failed LLM call should be retried."""
 
@@ -126,6 +156,9 @@ def is_retryable_llm_exception(exc: Exception) -> bool:
     status = extract_http_status(exc)
     if status is not None and status in RETRYABLE_HTTP_STATUSES:
         return True
+    message = str(exc).lower()
+    if any(snippet in message for snippet in _RETRYABLE_API_ERROR_SUBSTRINGS):
+        return True
     return False
 
 
@@ -135,15 +168,33 @@ def _model_supports_response_format(model: str) -> bool:
     Gemini models are excluded: their structured-output API intermittently
     rejects valid schemas with INVALID_ARGUMENT (400).  The prompt-based
     fallback is more reliable for Gemini.
+
+    Anthropic models are excluded for the same reason.  LiteLLM implements
+    ``response_format`` for them as a forced ``json_tool_call``, and Anthropic
+    tool use is not grammar-enforced, so the tool schema is only advisory.
+    Measured on Bedrock ``claude-sonnet-5``, 52% of the symbolic proposer's
+    ``VerificationPlan`` calls came back with the whole object re-wrapped
+    inside one of its own fields; the prompt-based path puts the schema where
+    the model reads it as ordinary instruction text.
     """
     model_lower = model.lower()
     if "gemini" in model_lower:
+        return False
+    if "qwen" in model_lower:
+        return False
+    if "claude" in model_lower or "anthropic" in model_lower:
         return False
     try:
         supported_params = litellm.get_supported_openai_params(model=model)
         return supported_params is not None and "response_format" in supported_params
     except Exception:
         return False
+
+
+def model_supports_response_format(model: str) -> bool:
+    """Public provider capability check shared by system-specific adapters."""
+
+    return _model_supports_response_format(model)
 
 
 def schema_to_prompt_instruction(schema: type[BaseModel]) -> str:
@@ -216,6 +267,61 @@ def extract_content(response) -> str | None:
     return None
 
 
+def _diagnostic_value(value: Any) -> Any:
+    """Convert LiteLLM/Pydantic response objects into JSON-safe trace data."""
+
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, list):
+        return [_diagnostic_value(item) for item in value]
+    if isinstance(value, tuple):
+        return [_diagnostic_value(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _diagnostic_value(item) for key, item in value.items()}
+    if hasattr(value, "model_dump"):
+        try:
+            return _diagnostic_value(value.model_dump())
+        except Exception:
+            pass
+    if hasattr(value, "__dict__"):
+        return {
+            str(key): _diagnostic_value(item)
+            for key, item in vars(value).items()
+            if not key.startswith("_")
+        }
+    return str(value)
+
+
+def _object_value(value: Any, name: str) -> Any:
+    if isinstance(value, dict):
+        return value.get(name)
+    return getattr(value, name, None)
+
+
+def _response_evidence(response: Any, content: str | None) -> dict[str, Any]:
+    """Capture fields needed to distinguish token exhaustion from bad tool use."""
+
+    choices = _object_value(response, "choices") or []
+    choice = choices[0] if choices else None
+    message = _object_value(choice, "message")
+    return {
+        "response_id": _diagnostic_value(_object_value(response, "id")),
+        "model": _diagnostic_value(_object_value(response, "model")),
+        "finish_reason": _diagnostic_value(_object_value(choice, "finish_reason")),
+        "content": _diagnostic_value(_object_value(message, "content")),
+        "extracted_content": content,
+        "tool_calls": _diagnostic_value(_object_value(message, "tool_calls")),
+        "reasoning_content": _diagnostic_value(
+            _object_value(message, "reasoning_content")
+        ),
+        "thinking_blocks": _diagnostic_value(_object_value(message, "thinking_blocks")),
+        "provider_specific_fields": _diagnostic_value(
+            _object_value(message, "provider_specific_fields")
+        ),
+        "usage": _diagnostic_value(_object_value(response, "usage")),
+    }
+
+
 def _is_grammar_too_large(exc: Exception) -> bool:
     """Return True when the provider rejects the schema as too complex."""
     if not isinstance(exc, litellm.BadRequestError):
@@ -242,6 +348,13 @@ def completion_with_structured_output(
     model: str,
     messages: list[dict],
     response_schema: type[BaseModel],
+    *,
+    api_base: str | None = None,
+    api_key: str | None = None,
+    max_tokens: int = 20_000,
+    reasoning_effort: str = "medium",
+    temperature: float | None = None,
+    usage_callback: Callable[[UsageEvent], None] | None = None,
 ) -> tuple[BaseModel, UsageEvent]:
     """
     Call LLM and parse response into a Pydantic model.
@@ -250,8 +363,13 @@ def completion_with_structured_output(
     Otherwise, injects schema instructions into the prompt and parses the response.
     Retries automatically on transient network/server errors.
 
+    ``usage_callback`` receives exactly one event for every provider invocation,
+    including responses that fail parsing and calls that raise before returning a
+    response. The successful final event is also returned to preserve the public
+    return contract; callers using the callback must not record it a second time.
+
     Returns:
-        Parsed Pydantic model instance.
+        Parsed Pydantic model instance and the successful attempt's usage event.
     """
     use_response_format = _model_supports_response_format(model)
 
@@ -268,36 +386,116 @@ def completion_with_structured_output(
         )
         completion_kwargs = _prompt_based_kwargs(model, messages, response_schema)
 
+    if api_base:
+        completion_kwargs["api_base"] = api_base
+    if api_key:
+        completion_kwargs["api_key"] = api_key
+    if temperature is not None:
+        completion_kwargs["temperature"] = temperature
+    completion_kwargs["max_tokens"] = max_tokens
+    apply_reasoning_effort(completion_kwargs, model, reasoning_effort)
+
     refusal_retry_used = False
+    attempt_evidence: list[dict[str, Any]] = []
     for attempt in range(_MAX_RETRIES + 1):
+        response = None
+        response_diagnostics: dict[str, Any] | None = None
+        evidence_recorded = False
+        usage_recorded = False
+
+        def emit_attempt_usage(
+            status: str,
+            error: Exception | None = None,
+        ) -> UsageEvent | None:
+            nonlocal usage_recorded
+            if usage_callback is None or usage_recorded:
+                return None
+            metadata: dict[str, Any] = {
+                "attempt": attempt + 1,
+                "attempt_status": status,
+            }
+            if error is not None:
+                metadata.update(
+                    {
+                        "error_type": type(error).__name__,
+                        "error_message": str(error),
+                    }
+                )
+            if response is None:
+                event = UsageEvent(
+                    call_type="completion",
+                    model=model,
+                    metadata=metadata,
+                )
+            else:
+                event = build_usage_event_from_response(
+                    model=model,
+                    response=response,
+                    call_type="completion",
+                    metadata=metadata,
+                )
+            usage_callback(event)
+            usage_recorded = True
+            return event
+
         try:
             response = litellm.completion(**completion_kwargs)
             content = extract_content(response)
+            response_diagnostics = _response_evidence(response, content)
+            response_refusal = provider_refusal_from_finish_reason(
+                response_diagnostics.get("finish_reason"),
+                model=model,
+                messages=completion_kwargs.get("messages"),
+            )
+            if response_refusal is not None:
+                raise response_refusal
             if content is None:
                 raise _EmptyContentError("LLM returned empty content")
 
-            if use_response_format:
-                return (
-                    validate_with_coercion(content, response_schema),
-                    build_usage_event_from_response(
-                        model=model,
-                        response=response,
-                        call_type="completion",
-                    ),
+            try:
+                if use_response_format:
+                    action = validate_with_coercion(content, response_schema)
+                else:
+                    action = validate_with_coercion(
+                        extract_json(content), response_schema
+                    )
+                usage_event = build_usage_event_from_response(
+                    model=model,
+                    response=response,
+                    call_type="completion",
                 )
-            else:
-                return (
-                    validate_with_coercion(
-                        extract_json(content),
-                        response_schema,
-                    ),
-                    build_usage_event_from_response(
-                        model=model,
-                        response=response,
-                        call_type="completion",
-                    ),
+                callback_event = emit_attempt_usage("success")
+                if callback_event is not None:
+                    usage_event = callback_event
+                return action, usage_event
+            except Exception as exc:
+                emit_attempt_usage("error", exc)
+                attempt_evidence.append(
+                    {
+                        "attempt": attempt + 1,
+                        **response_diagnostics,
+                        "error": {
+                            "type": type(exc).__name__,
+                            "message": str(exc),
+                        },
+                    }
                 )
+                evidence_recorded = True
+                raise
         except Exception as exc:
+            emit_attempt_usage("error", exc)
+            if not evidence_recorded:
+                diagnostics = response_diagnostics or {}
+                attempt_evidence.append(
+                    {
+                        "attempt": attempt + 1,
+                        **diagnostics,
+                        "error": {
+                            "type": type(exc).__name__,
+                            "message": str(exc),
+                        },
+                    }
+                )
             refusal = as_provider_refusal(
                 exc,
                 model=model,
@@ -324,6 +522,8 @@ def completion_with_structured_output(
                     completion_kwargs["messages"] = perturbed_messages
                     time.sleep(1.0)
                     continue
+                if any("finish_reason" in item for item in attempt_evidence):
+                    refusal.evidence = {"attempts": attempt_evidence}
                 raise refusal from exc
             if _is_grammar_too_large(exc) and use_response_format:
                 logger.warning(
@@ -332,11 +532,16 @@ def completion_with_structured_output(
                     model,
                 )
                 use_response_format = False
-                completion_kwargs = _prompt_based_kwargs(
-                    model, messages, response_schema
+                completion_kwargs.pop("response_format", None)
+                completion_kwargs.update(
+                    _prompt_based_kwargs(model, messages, response_schema)
                 )
                 continue
             if not is_retryable_llm_exception(exc) or attempt == _MAX_RETRIES:
+                if any("finish_reason" in item for item in attempt_evidence):
+                    raise StructuredOutputResponseError(
+                        exc, {"attempts": attempt_evidence}
+                    ) from exc
                 raise
             is_overloaded = "overloaded" in str(exc).lower()
             is_rate_limit = isinstance(exc, litellm.RateLimitError)

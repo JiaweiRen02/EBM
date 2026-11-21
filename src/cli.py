@@ -670,6 +670,7 @@ def _cmd_inspect(args: list[str]) -> None:
     parser = argparse.ArgumentParser(prog="clbench inspect")
     parser.add_argument("kind", choices=["task", "system"])
     parser.add_argument("name")
+    parser.add_argument("--task", help="Show the system parameters for this task")
     parsed = parser.parse_args(args)
 
     try:
@@ -677,10 +678,12 @@ def _cmd_inspect(args: list[str]) -> None:
             cls = get_task_class(parsed.name)
             print_class_description("task", parsed.name, cls, get_class_params(cls))
         else:
-            cls = get_system_class(parsed.name)
+            cls = get_system_class(parsed.name, parsed.task)
             print_class_description("system", parsed.name, cls, get_class_params(cls))
     except KeyError:
         _exit_unknown_registry_entry(parsed.kind, parsed.name)
+    except ValueError as exc:
+        parser.error(str(exc))
 
 
 _RUN_VALUE_FLAGS = {
@@ -845,9 +848,11 @@ def _cmd_smoke(args: list[str]) -> None:
     except KeyError:
         _exit_unknown_registry_entry("task", parsed.task_name)
     try:
-        system_class = get_system_class(parsed.system)
+        system_class = get_system_class(parsed.system, parsed.task_name)
     except KeyError:
         _exit_unknown_registry_entry("system", parsed.system)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     # Pick a schedule: use --schedule if given, else first available, else None.
     schedule_id = parsed.schedule
@@ -2050,9 +2055,11 @@ Examples:
 
     # Get classes
     try:
-        system_class = get_system_class(system_name)
+        system_class = get_system_class(system_name, task_name)
     except KeyError:
         _exit_unknown_registry_entry("system", system_name)
+    except ValueError as exc:
+        parser.error(str(exc))
     try:
         task_class = get_task_class(task_name)
     except KeyError:
@@ -2092,6 +2099,17 @@ Examples:
 
     # Resolve parameters
     try:
+        if task_name in {
+            "database_exploration",
+            "exploitable_poker",
+        } and system_name in {"ebm", "dc", "proposition-list", "icl", "ace", "mem0"}:
+            unknown = (
+                config_system_params.keys() | cli_system_params.keys()
+            ) - system_params_meta.keys()
+            if unknown:
+                raise ValueError(
+                    f"Unknown {system_name} parameters for {task_name}: {', '.join(sorted(unknown))}"
+                )
         system_params = resolve_parameters(
             system_params_meta,
             config_system_params,

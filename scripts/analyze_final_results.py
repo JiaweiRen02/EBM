@@ -317,7 +317,9 @@ def reference_reward(
     result: dict[str, Any],
     r_max_values: dict[str, float],
 ) -> float:
-    per_instance = r_max_values.get(task)
+    per_instance = (result.get("metrics") or {}).get(
+        "reference_bb_per_hand", r_max_values.get(task)
+    )
     if per_instance is not None:
         return per_instance * instance_count
 

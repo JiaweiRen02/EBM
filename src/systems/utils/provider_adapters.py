@@ -142,20 +142,28 @@ class ProviderTurnClient:
         openai_store: bool = True,
         openai_include_encrypted_reasoning: bool = False,
         anthropic_max_tokens: int | None = None,
+        max_output_tokens: int = 20_000,
+        reasoning_effort: str = "medium",
         content_policy_max_retries: int = 5,
         content_policy_retry_delay: float = 2.0,
+        usage_callback: Callable[[UsageEvent], None] | None = None,
     ) -> None:
         self.model = model
         self.system_prompt = system_prompt
         self.provider_mode = provider_mode
         self.openai_store = openai_store
         self.openai_include_encrypted_reasoning = openai_include_encrypted_reasoning
+        self.max_output_tokens = max_output_tokens
+        self.reasoning_effort = reasoning_effort
         self.anthropic_max_tokens = _resolve_model_max_output_tokens(
             model,
-            anthropic_max_tokens,
+            anthropic_max_tokens or max_output_tokens,
         )
         self.content_policy_max_retries = max(0, int(content_policy_max_retries))
         self.content_policy_retry_delay = max(0.0, float(content_policy_retry_delay))
+        # Opt-in accounting includes responses that cannot be parsed. Callers
+        # using this callback must not record returned events a second time.
+        self.usage_callback = usage_callback
         self.state = make_provider_state(
             model,
             provider_mode,
@@ -200,10 +208,16 @@ class ProviderTurnClient:
         messages: list[dict[str, Any]],
         response_schema: type[BaseModel],
     ) -> ProviderTurnResult:
+        usage_kwargs = (
+            {"usage_callback": self.usage_callback} if self.usage_callback else {}
+        )
         parsed, usage = completion_with_structured_output(
             model=self.model,
             messages=messages,
             response_schema=response_schema,
+            max_tokens=self.max_output_tokens,
+            reasoning_effort=self.reasoning_effort,
+            **usage_kwargs,
         )
         self._mark_visible_messages_sent(messages)
         return ProviderTurnResult(
@@ -236,6 +250,8 @@ class ProviderTurnClient:
             "model": self._openai_model(),
             "input": self._openai_input_messages(messages),
             "store": self.openai_store,
+            "max_output_tokens": self.max_output_tokens,
+            "reasoning": {"effort": self.reasoning_effort},
         }
         if not self.openai_store and self.state.encrypted_reasoning_items:
             existing_input = kwargs["input"]
@@ -261,7 +277,9 @@ class ProviderTurnClient:
         return kwargs
 
     def _openai_model(self) -> str:
-        return self.model.removeprefix("openai/")
+        if self.model.startswith("openai/"):
+            return self.model
+        return f"openai/{self.model}"
 
     def _openai_structured(
         self,
@@ -412,7 +430,34 @@ class ProviderTurnClient:
         """
         last_parse_error: Exception | None = None
         for attempt in range(_PARSE_RETRY_MAX_ATTEMPTS):
-            response = request_fn()
+            try:
+                response = request_fn()
+            except Exception as exc:
+                if self.usage_callback is not None:
+                    self.usage_callback(
+                        UsageEvent(
+                            call_type="completion",
+                            model=self.model,
+                            provider=provider_label,
+                            metadata={
+                                "attempt": attempt + 1,
+                                "attempt_status": "request_error",
+                                "error_type": type(exc).__name__,
+                            },
+                        )
+                    )
+                raise
+            attempt_usage = None
+            if self.usage_callback is not None:
+                attempt_usage = self._usage_from_provider_response(
+                    response, provider_label
+                )
+                attempt_usage.metadata = {
+                    **(attempt_usage.metadata or {}),
+                    "attempt": attempt + 1,
+                    "attempt_status": "response_received",
+                }
+                self.usage_callback(attempt_usage)
             text = text_fn(response)
             try:
                 parsed = validate_with_coercion(text, response_schema)
@@ -439,7 +484,9 @@ class ProviderTurnClient:
                 action=parsed,
                 assistant_record=parsed.model_dump_json(),
                 usage_events=[
-                    self._usage_from_provider_response(response, provider_label)
+                    attempt_usage
+                    if attempt_usage is not None
+                    else self._usage_from_provider_response(response, provider_label)
                 ],
                 metadata=self.state_metadata(),
             )

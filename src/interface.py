@@ -106,6 +106,7 @@ class InstanceOutcome:
     raw_metric_value: Optional[float] = None
     raw_metric_higher_is_better: Optional[bool] = None
     metadata: Optional[dict[str, Any]] = None
+    baseline_match_id: Optional[str] = None
 
 
 @dataclass

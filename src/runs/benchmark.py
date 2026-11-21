@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
+from ..registry import system_for_task
 from ..errors import ProviderRefusalError
 from ..interface import (
     ContinualLearningSystem,
@@ -77,6 +78,7 @@ def run_benchmark_runs(
     live_trace_paths: Optional[dict[int, Path]] = None,
 ) -> tuple[TaskResults, list[dict[str, Any]]]:
     """Orchestrate one or more independent benchmark runs, optionally in parallel."""
+    system_class = system_for_task(system_class, task_name)
     if run_group_id is None:
         run_group_id = new_timestamp_run_id()
 
@@ -237,6 +239,7 @@ def run_benchmark(
     or parallel-instances depending on task support) and the rollout runs
     follow.
     """
+    system_class = system_for_task(system_class, task_name)
     if run_mode is None:
         run_mode = RunMode.PERMUTE
     if run_group_id is None:

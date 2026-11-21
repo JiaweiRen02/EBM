@@ -113,6 +113,14 @@ def _parse_model_kwargs_json(raw: str, field_name: str) -> dict[str, Any]:
 class ACESystem(ContinualLearningSystem):
     """ACE-based system with learning triggered by feedback-rich `respond()` calls."""
 
+    @classmethod
+    def for_task(cls, task_name: str) -> type:
+        if task_name in ("database_exploration", "exploitable_poker"):
+            from .stream import StreamACE
+
+            return StreamACE
+        return cls
+
     def __init__(
         self,
         model: str = "gpt-5",
@@ -162,7 +170,7 @@ class ACESystem(ContinualLearningSystem):
         self._last_update_summary = ""
         self._latest_response_metadata: Optional[dict[str, Any]] = None
         self._latest_update_details: Optional[dict[str, Any]] = None
-        self._last_ingested_feedback_id: Optional[int] = None
+        self._last_ingested_feedback: Optional[Observation] = None
 
     def respond(self, query: Query) -> Response:
         self._ensure_initialized()
@@ -227,7 +235,7 @@ class ACESystem(ContinualLearningSystem):
         self._last_update_summary = ""
         self._latest_response_metadata = None
         self._latest_update_details = None
-        self._last_ingested_feedback_id = None
+        self._last_ingested_feedback = None
         self._generator = None
         self._reflector = None
         self._curator = None
@@ -394,6 +402,8 @@ class ACESystem(ContinualLearningSystem):
             log_dir=None,
             use_json_mode=True,
             extra_api_params=self.generator_model_kwargs,
+            retries_on_timeout=getattr(self._generator, "retries_on_timeout", 1000),
+            retry_all_errors=getattr(self._generator, "retry_all_errors", False),
         )
         self._record_call_info_usage(repair_call_info)
         return repaired_response
@@ -417,19 +427,34 @@ class ACESystem(ContinualLearningSystem):
                             observation=turn.intermediate_observation,
                         )
                     )
-        if query.metadata:
+        prompt_metadata = self._prompt_query_metadata(query.metadata)
+        if prompt_metadata:
             parts.append("Current query metadata:")
-            parts.append(json.dumps(query.metadata, indent=2, sort_keys=True))
+            parts.append(json.dumps(prompt_metadata, indent=2, sort_keys=True))
         return "\n\n".join(parts) if parts else "(empty)"
+
+    def _prompt_query_metadata(
+        self, metadata: Optional[dict[str, Any]]
+    ) -> Optional[dict[str, Any]]:
+        """Return query metadata exposed to model roles; subclasses may filter it."""
+
+        return metadata
+
+    def _prompt_observation_metadata(
+        self, metadata: Optional[dict[str, Any]]
+    ) -> Optional[dict[str, Any]]:
+        """Return observation metadata exposed to model roles."""
+
+        return metadata
 
     def _ingest_feedback(
         self, feedback: Optional[Observation], next_query: Optional[Query]
     ) -> None:
         if feedback is None:
             return
-        if id(feedback) == self._last_ingested_feedback_id:
+        if feedback is self._last_ingested_feedback:
             return
-        self._last_ingested_feedback_id = id(feedback)
+        self._last_ingested_feedback = feedback
         if not self.episode_transcript:
             self._last_update_reflection_ran = False
             self._last_update_curation_ran = False
@@ -509,7 +534,7 @@ class ACESystem(ContinualLearningSystem):
                 question_context=self._format_question_context(),
                 current_step=self.update_count,
                 total_samples=self.update_count,
-                token_budget=80000,
+                token_budget=self._curator_token_budget(),
                 playbook_stats=get_playbook_stats(self.playbook),
                 use_ground_truth=False,
                 use_json_mode=True,
@@ -547,6 +572,10 @@ class ACESystem(ContinualLearningSystem):
             )
         self._record_playbook_snapshot()
         self.episode_transcript = []
+
+    def _curator_token_budget(self) -> int:
+        """Return the nominal playbook budget shown to the ACE curator."""
+        return 80_000
 
     def _parse_generator_response(
         self, raw_response: str, response_schema: type[BaseModel]
@@ -601,11 +630,12 @@ class ACESystem(ContinualLearningSystem):
             "Initial prompt:",
             first_turn.prompt,
         ]
-        if first_turn.query_metadata:
+        initial_metadata = self._prompt_query_metadata(first_turn.query_metadata)
+        if initial_metadata:
             parts.extend(
                 [
                     "Initial query metadata:",
-                    json.dumps(first_turn.query_metadata, indent=2, sort_keys=True),
+                    json.dumps(initial_metadata, indent=2, sort_keys=True),
                 ]
             )
         if last_turn.prompt != first_turn.prompt:
@@ -629,17 +659,16 @@ class ACESystem(ContinualLearningSystem):
         }
         return json.dumps(payload, indent=2)
 
-    def _format_reflection_trace(self) -> str:
+    def _format_reflection_trace(self, *, include_terminal: bool = True) -> str:
         trace: list[str] = []
         for idx, turn in enumerate(self.episode_transcript, start=1):
             trace.append(f"Turn {idx} prompt:\n{turn.prompt}")
-            if turn.query_metadata:
+            turn_metadata = self._prompt_query_metadata(turn.query_metadata)
+            if turn_metadata:
                 trace.append(
                     "Turn {idx} query metadata:\n{metadata}".format(
                         idx=idx,
-                        metadata=json.dumps(
-                            turn.query_metadata, indent=2, sort_keys=True
-                        ),
+                        metadata=json.dumps(turn_metadata, indent=2, sort_keys=True),
                     )
                 )
             trace.append(
@@ -664,12 +693,15 @@ class ACESystem(ContinualLearningSystem):
                         observation=turn.intermediate_observation,
                     )
                 )
-            if turn.intermediate_observation_metadata:
+            intermediate_metadata = self._prompt_observation_metadata(
+                turn.intermediate_observation_metadata
+            )
+            if intermediate_metadata:
                 trace.append(
                     "Turn {idx} intermediate observation metadata:\n{metadata}".format(
                         idx=idx,
                         metadata=json.dumps(
-                            turn.intermediate_observation_metadata,
+                            intermediate_metadata,
                             indent=2,
                             sort_keys=True,
                         ),
@@ -682,28 +714,32 @@ class ACESystem(ContinualLearningSystem):
                         prompt=turn.transition_prompt,
                     )
                 )
-            if turn.transition_metadata:
+            transition_metadata = self._prompt_query_metadata(turn.transition_metadata)
+            if transition_metadata:
                 trace.append(
                     "Turn {idx} next decision metadata:\n{metadata}".format(
                         idx=idx,
                         metadata=json.dumps(
-                            turn.transition_metadata, indent=2, sort_keys=True
+                            transition_metadata, indent=2, sort_keys=True
                         ),
                     )
                 )
-            if turn.terminal_observation is not None:
+            if include_terminal and turn.terminal_observation is not None:
                 trace.append(
                     "Turn {idx} terminal observation:\n{observation}".format(
                         idx=idx,
                         observation=turn.terminal_observation,
                     )
                 )
-            if turn.terminal_observation_metadata:
+            terminal_metadata = self._prompt_observation_metadata(
+                turn.terminal_observation_metadata
+            )
+            if terminal_metadata:
                 trace.append(
                     "Turn {idx} terminal observation metadata:\n{metadata}".format(
                         idx=idx,
                         metadata=json.dumps(
-                            turn.terminal_observation_metadata,
+                            terminal_metadata,
                             indent=2,
                             sort_keys=True,
                         ),
