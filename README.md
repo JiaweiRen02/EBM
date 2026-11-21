@@ -1,124 +1,183 @@
-# EBM
+# EBM: Evolving Belief Memory for Continual Learning Agents
 
-EBM is a memory method for continual learning. This repository builds on [Continual Learning Bench](https://github.com/pgasawa/continual-learning-bench) and includes the benchmark harness at the repository root.
+This repository implements **Evolving Belief Memory (EBM)**. Across a stream of database questions or poker hands, a proposer suggests changes to memory, a validator checks them against evidence, and a solver uses the resulting claims to choose the next action. On Database, EBM can spend a query to verify a claim. On Poker, it learns from public opponent actions in completed hands.
 
-[Quickstart](#quickstart) · [Tasks](src/tasks/) · [Systems](src/systems/) · [Table 1 results](results/table1/README.md) · [Original benchmark README](agent_docs/continual-learning-bench.md)
-
-## Running the memory systems
-
-| System | Database exploration | Exploitable Poker | Other benchmark tasks |
-| --- | --- | --- | --- |
-| `ebm` | Claims validated against SQL evidence | Opponent claims validated against completed hands | Unsupported |
-| `icl` | Complete-question FIFO | Complete-hand FIFO | Upstream ICL |
-| `ace` | Cross-question playbook | Cross-hand playbook | Upstream ACE |
-| `mem0` | Cross-question memory store | Cross-hand memory store | Upstream Mem0 |
-| `dc` | Cheatsheet updated after each question | Cheatsheet updated after each hand | Unsupported |
-| `proposition-list` | Propose, immediately verify and edit propositions | Unsupported | Unsupported |
-
-From the repository root, install the task dependencies, activate the environment and prepare the database. Add `--extra mem0` to the sync command when using Mem0. Set the credentials for your chosen model provider before running a benchmark.
-
-```bash
-uv sync --locked --extra poker
-source .venv/bin/activate
-clbench setup database_exploration
-clbench list
-clbench inspect system ebm --task database_exploration
-clbench inspect system ebm --task exploitable_poker
-clbench run database_exploration --schedule default --system ebm --system.model openai/gpt-5
-clbench run exploitable_poker --schedule three_opponents_60 --system ebm --system.model openai/gpt-5
-```
-
-On DB and Poker, the public methods default to `--system.context-token-limit 120000`, `--system.max-tokens 40000` and `--system.reasoning-effort medium`. ICL enables ReAct with `--system.react true` (default `false`). The Table 1 ReAct runs used `litellm_chat` and retained 40 complete questions on DB or 30 complete hands on Poker. [ICL commands and history format](src/systems/icl/README.md)
-
-Append `--dry-run` to inspect the resolved configuration. For DB, `default` runs 20 questions before migration and 20 after. The `no_drift` and `learning_reuse` schedules each run the original 30 questions in a different order on the same database. [DB schedule details](src/tasks/database_exploration/README.md#variants-and-schedules)
-
-The Poker schedule `three_opponents_60` runs 20 hands each against Tom, Alex and Adam, using seeds 42, 43 and 45. It defaults to five fixed-order replicates. Stacks reset each hand and the system retains its memory across opponents. The original 120-hand `default` and short `quick_test` schedules are also available. Every system receives the final public opponent actions in the task's feedback text.
-
-[EBMSystem](src/systems/ebm/system.py) runs a single proposer, validator and solver pipeline. The [database adapter](src/systems/ebm/database.py) can spend a query to verify a hypothesis and receives the task's schema-change notifications. The [Poker adapter](src/systems/ebm/poker.py) gathers evidence from completed hands and updates memory before the next hand's first decision. On DB, a drift notification marks supported claims and hypotheses `STALE` by default when the validator is enabled. Pass `--system.enable-stale false` to disable this transition. Both tasks default to a history window of 20 complete instances. Use `--system.temperature` to set the sampling temperature for all three roles on either task. The Poker validator defaults to checking only the cited evidence. Set `--system.validator-cited-evidence-only false` to include other observations of the same opponent. Each proposer receives citable evidence. The proposer and solver see factual trajectories, while the run artifacts retain proposals, evidence and validation decisions for inspection.
-
-## Continual Learning Bench
-
-<p align="center">
-  <img src="assets/logo.png" alt="Continual Learning Bench" width="200"/>
-</p>
-
-[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/7bxjNdfbfH) [![Website](https://img.shields.io/badge/Website-continual--learning--bench.com-2ea44f?logo=googlechrome&logoColor=white)](https://continual-learning-bench.com/) [![Docs](https://img.shields.io/badge/Docs-continual--learning--bench.com%2Fdocs-blue?logo=readthedocs&logoColor=white)](https://continual-learning-bench.com/docs/) [![Paper](https://img.shields.io/badge/Paper-arXiv-b31b1b?logo=arxiv&logoColor=white)](https://arxiv.org/pdf/2606.05661)
-
-**Continual Learning Bench** measures how well AI agents learn from past environment interactions, the defining challenge for agents that operate over extended horizons and are expected to improve online.
+[Quickstart](#quickstart) · [Schedules](#schedules) · [Run the methods](#run-the-methods) · [Mem0 configuration](#mem0-configuration) · [Upstream Continual Learning Bench README](https://github.com/pgasawa/continual-learning-bench#readme)
 
 ## Quickstart
 
-Continual Learning Bench requires Python 3.13 or later, [uv](https://github.com/astral-sh/uv), and a local Docker installation for tasks and systems that run containerized workspaces.
+### 1. Install the benchmark
+
+Use Python 3.13 and [uv](https://github.com/astral-sh/uv). Run the following commands in Bash or Zsh. The two extras install the Poker environment and the Mem0 baseline.
 
 ```bash
-git clone https://github.com/renjw02/EBM.git && cd EBM
-uv sync --all-extras && source .venv/bin/activate
-pre-commit install
-clbench setup --all
-```
-
-Add any model provider keys you need to a `.env` file in the project root, then verify the CLI and run a small benchmark:
-
-```bash
+git clone https://github.com/renjw02/EBM.git
+cd EBM
+uv sync --locked --extra poker --extra mem0
+source .venv/bin/activate
 clbench list
-clbench run exploitable_poker --schedule quick_test --system icl
 ```
 
-The [Quickstart Guide](https://continual-learning-bench.com/docs/quickstart/) walks through the same flow in more detail, including how to inspect tasks, systems, schedules, and run outputs.
+### 2. Configure a model
 
-## Further Documentation
+Choose **one** configuration and use the same shell for the remaining commands. Each example sets the chat model and the embedding settings used by Mem0.
 
-- [Installation](https://continual-learning-bench.com/docs/installation/) — Full setup notes and prerequisites
-- [Task Gallery](https://continual-learning-bench.com/tasks.html) — Browse all available tasks
-- [Leaderboard](https://continual-learning-bench.com/leaderboard.html) — See how models compare
-- [Viewers](https://continual-learning-bench.com/docs/viewers/) — Viewing and comparing results
-- [Docs](https://continual-learning-bench.com/docs) — Concepts, metrics, contribution guides, and more
+**OpenAI-hosted models.** Set `OPENAI_API_KEY` to your API key in the shell or in a `.env` file at the repository root.
+
+```bash
+export MODEL="openai/gpt-5"
+export EMBED_MODEL="text-embedding-3-small"
+export EMBED_BASE="https://api.openai.com/v1"
+export EMBED_DIMS=1536
+```
+
+**Self-hosted Qwen.** This example assumes an OpenAI-compatible server serving `Qwen/Qwen3.8-27B` on port 8000. Mem0 also uses `Qwen/Qwen3-Embedding-0.6B` on port 8080. Set `MODEL_HOST` to the server hostname or IP. Replace the example key if your server requires authentication.
+
+```bash
+export MODEL_HOST=localhost
+export MODEL="openai/Qwen/Qwen3.8-27B"
+export OPENAI_API_BASE="http://${MODEL_HOST}:8000/v1"
+export OPENAI_BASE_URL="$OPENAI_API_BASE"
+export OPENAI_API_KEY="local-vllm"
+
+export EMBED_MODEL="Qwen/Qwen3-Embedding-0.6B"
+export EMBED_BASE="http://${MODEL_HOST}:8080/v1"
+export EMBED_DIMS=1024
+```
+
+### 3. Run five poker hands
+
+Start with one run and one worker. Poker can run immediately after installation. Add `--dry-run` to any run command to check the resolved configuration before making model calls.
+
+```bash
+# EBM validates beliefs against public opponent actions.
+clbench run exploitable_poker --schedule quick_test --system ebm --system.model "$MODEL" --runs 1 --max-workers 1
+```
+
+The CLI writes results under `results/exploitable_poker/`. The `viewer_artifact_*.json.gz` file bundles the run summary, baseline, and interaction traces. For a worked example from the paper, see the [Table 1 result files](results/table1/README.md).
+
+Before your first **Database** run, download the two SQLite snapshots. This command reuses snapshots already present in `data/database_exploration/`.
+
+```bash
+clbench setup database_exploration
+```
+
+## Schedules
+
+A schedule selects the instances, their order, and the default number of runs. In `replicate` mode each run uses the same order. In `permute` mode the benchmark varies the order across runs according to the task’s schedule rules.
+
+**Database**
+
+- `default` — 20 questions on the original database, then 20 after migration (5 runs, `permute`).
+- `no_drift` — 30 questions in file order on the original database (1 run, `replicate`).
+- `learning_reuse` — the same 30 questions grouped into foundation learning (14), coverage completion (6), and reuse (10) (1 run, `replicate`).
+
+**Poker**
+
+- `quick_test` — 5 hands against Tom (3 runs, `permute`).
+- `three_opponents_60` — 20 hands each against Tom, Alex, and Adam, using seeds 42, 43, and 45 respectively (5 runs, `replicate`).
+- `calling_station_then_fit_or_fold` — 20 hands against Tom, then 20 against Adam (3 runs, `permute`).
+- `default` — 120 hands across five stages in order of play, Tom (20), Alex (30), Tom (10), Adam (35), and Alex (25) (5 runs, `permute`).
+
+## Run the methods
+
+Choose one command per experiment. These examples use the 40-question Database and 60-hand Poker schedules. On these tasks the methods default to a 120,000-token context limit, a 40,000-token output limit, and `medium` reasoning effort. Override them with `--system.context-token-limit`, `--system.max-tokens`, and `--system.reasoning-effort` as needed.
+
+### Database
+
+```bash
+# EBM validates beliefs using database evidence.
+clbench run database_exploration --schedule default \
+  --system ebm --system.model "$MODEL"
+
+# ICL uses completed questions as in-context examples.
+clbench run database_exploration --schedule default \
+  --system icl --system.model "$MODEL" \
+  --system.provider-mode litellm_chat \
+  --system.max-history-instances 40
+
+# ICL with ReAct uses completed questions and requests reasoning before each action.
+clbench run database_exploration --schedule default \
+  --system icl --system.model "$MODEL" \
+  --system.provider-mode litellm_chat \
+  --system.react true \
+  --system.max-history-instances 40
+
+# ACE updates a playbook after each completed instance.
+clbench run database_exploration --schedule default \
+  --system ace --system.model "$MODEL"
+
+# DC updates a cheatsheet after each completed instance.
+clbench run database_exploration --schedule default \
+  --system dc --system.model "$MODEL"
+
+# Proposition List validates and revises propositions about the database.
+clbench run database_exploration --schedule default \
+  --system proposition-list --system.model "$MODEL"
+```
+
+### Poker
+
+```bash
+# EBM validates beliefs against public opponent actions.
+clbench run exploitable_poker --schedule three_opponents_60 \
+  --system ebm --system.model "$MODEL"
+
+# ICL uses completed hands as in-context examples.
+clbench run exploitable_poker --schedule three_opponents_60 \
+  --system icl --system.model "$MODEL" \
+  --system.provider-mode litellm_chat \
+  --system.max-history-instances 30
+
+# ICL with ReAct uses completed hands and requests reasoning before each action.
+clbench run exploitable_poker --schedule three_opponents_60 \
+  --system icl --system.model "$MODEL" \
+  --system.provider-mode litellm_chat \
+  --system.react true \
+  --system.max-history-instances 30
+
+# ACE updates a playbook after each completed instance.
+clbench run exploitable_poker --schedule three_opponents_60 \
+  --system ace --system.model "$MODEL"
+
+# DC updates a cheatsheet after each completed instance.
+clbench run exploitable_poker --schedule three_opponents_60 \
+  --system dc --system.model "$MODEL"
+```
+
+### Mem0 configuration
+
+Mem0 uses the chat model for task actions and memory extraction, and an embedding model for storing and retrieving memories across instances. The commands below use the variables from [model setup](#2-configure-a-model).
+
+| Flag | What to supply |
+| --- | --- |
+| `--system.model` | Chat model with its LiteLLM provider prefix. Memory extraction uses this model unless you set `--system.extraction-model`. |
+| `--system.embedding-model` | Exact model ID served by the embeddings endpoint, such as `Qwen/Qwen3-Embedding-0.6B`. |
+| `--system.embedding-base-url` | OpenAI-compatible embedding API base ending in `/v1`. For a separate embedding host, set `EMBED_BASE` to its URL. |
+| `--system.embedding-dims` | Size of the vector returned by the embedding model. Mem0 uses this to create its vector store. Qwen3-Embedding-0.6B returns 1024 values; text-embedding-3-small defaults to 1536. |
+
+```bash
+# Mem0 retrieves memories from completed questions using embeddings.
+clbench run database_exploration --schedule default \
+  --system mem0 --system.model "$MODEL" \
+  --system.provider-mode litellm_chat \
+  --system.embedding-model "$EMBED_MODEL" \
+  --system.embedding-base-url "$EMBED_BASE" \
+  --system.embedding-dims "$EMBED_DIMS"
+
+# Mem0 retrieves memories from completed hands using embeddings.
+clbench run exploitable_poker --schedule three_opponents_60 \
+  --system mem0 --system.model "$MODEL" \
+  --system.provider-mode litellm_chat \
+  --system.embedding-model "$EMBED_MODEL" \
+  --system.embedding-base-url "$EMBED_BASE" \
+  --system.embedding-dims "$EMBED_DIMS"
+```
 
 ## Core Components
 
-### Dataset of Tasks
+- **Tasks** define the environment, ordered instances, feedback, and scoring. [Task implementations](src/tasks/)
+- **Systems** receive a query, choose a structured action, and update memory from feedback. [System implementations](src/systems/) · [Shared EBM pipeline](src/systems/ebm/system.py)
+- **Execution harness** runs the interaction loop, evaluates the memoryless baseline, and exports traces and aggregate results. [Rollout runner](src/runtime/runner.py) · [Benchmark runs](src/runs/)
 
-Each task spans multiple episodes in a shared environment, so agents that remember feedback and adapt should outperform those that solve each instance from scratch. Tasks include:
-
-- a set of constructed task instances with a learnable structure,
-- an evaluation script and reward metric measuring improvement over episodes,
-- schedules and variants for repeatable comparisons across systems.
-
-Tasks live in `src/tasks/`. See the [Task Gallery](https://continual-learning-bench.com/tasks.html) for an overview that's easy to browse.
-
-### Systems
-
-Systems are the agents evaluated by the benchmark. Built-in baselines and model-backed systems live in `src/systems/`, and custom systems can be added to test new memory, retrieval, prompting, or tool-use strategies.
-
-### Execution Harness
-
-The harness connects systems to task environments, manages multi-episode rollouts, records traces, and writes viewer artifacts for analysis. After installing, explore available options with:
-
-```bash
-clbench run --help
-clbench run-all --help
-```
-
-## Contributing to Continual Learning Bench
-
-- [Roadmap](https://continual-learning-bench.com/docs/roadmap/) — See what we're working on and where you can help
-- [Contributing a New Task](https://continual-learning-bench.com/docs/contributing-tasks/) — Add a benchmark environment
-- [Contributing a New System](https://continual-learning-bench.com/docs/contributing-systems/) — Add an evaluated agent
-
-Contributions are welcome, especially new tasks that stress-test long-horizon learning. Reach out on [Discord](https://discord.gg/7bxjNdfbfH) to discuss ideas before diving in.
-
-## Citing Continual Learning Bench
-
-Read the [paper on arXiv](https://arxiv.org/pdf/2606.05661). If you found Continual Learning Bench useful, please cite us as:
-
-```bibtex
-@misc{asawa2026continuallearningbenchevaluating,
-      title={Continual Learning Bench: Evaluating Frontier AI Systems in Real-World Stateful Environments},
-      author={Parth Asawa and Christopher M. Glaze and Gabriel Orlanski and Ramya Ramakrishnan and Benji Xu and Asim Biswal and Vincent Sunn Chen and Frederic Sala and Matei Zaharia and Joseph E. Gonzalez},
-      year={2026},
-      eprint={2606.05661},
-      archivePrefix={arXiv},
-      primaryClass={cs.AI},
-      url={https://arxiv.org/abs/2606.05661},
-}
-```
+For the full task catalog, benchmark documentation, contribution guide, and citation, see the [upstream Continual Learning Bench README](https://github.com/pgasawa/continual-learning-bench#readme).
