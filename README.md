@@ -2,7 +2,7 @@
 
 This repository implements **Evolving Belief Memory (EBM)**. Across a stream of database questions or poker hands, a proposer suggests changes to memory, a validator checks them against evidence, and a solver uses the resulting claims to choose the next action. On Database, EBM can spend a query to verify a claim. On Poker, it learns from public opponent actions in completed hands.
 
-[Quickstart](#quickstart) · [Schedules](#schedules) · [Run the methods](#run-the-methods) · [Mem0 configuration](#mem0-configuration) · [Upstream Continual Learning Bench README](https://github.com/pgasawa/continual-learning-bench#readme)
+[Quickstart](#quickstart) · [Schedules](#schedules) · [Run the methods](#run-the-methods)
 
 ## Quickstart
 
@@ -31,7 +31,7 @@ export EMBED_BASE="https://api.openai.com/v1"
 export EMBED_DIMS=1536
 ```
 
-**Self-hosted Qwen.** This example assumes an OpenAI-compatible server serving `Qwen/Qwen3.8-27B` on port 8000. Mem0 also uses `Qwen/Qwen3-Embedding-0.6B` on port 8080. Set `MODEL_HOST` to the server hostname or IP. Replace the example key if your server requires authentication.
+**Self-hosted models.** This example assumes an OpenAI-compatible server serving `Qwen/Qwen3.8-27B` on port 8000. Set `MODEL_HOST` to the server hostname or IP. Replace the example key if your server requires authentication.
 
 ```bash
 export MODEL_HOST=localhost
@@ -45,22 +45,7 @@ export EMBED_BASE="http://${MODEL_HOST}:8080/v1"
 export EMBED_DIMS=1024
 ```
 
-### 3. Run five poker hands
-
-Start with one run and one worker. Poker can run immediately after installation. Add `--dry-run` to any run command to check the resolved configuration before making model calls.
-
-```bash
-# EBM validates beliefs against public opponent actions.
-clbench run exploitable_poker --schedule quick_test --system ebm --system.model "$MODEL" --runs 1 --max-workers 1
-```
-
-The CLI writes results under `results/exploitable_poker/`. The `viewer_artifact_*.json.gz` file bundles the run summary, baseline, and interaction traces. For a worked example from the paper, see the [Table 1 result files](results/table1/README.md).
-
-Before your first **Database** run, download the two SQLite snapshots. This command reuses snapshots already present in `data/database_exploration/`.
-
-```bash
-clbench setup database_exploration
-```
+Also check out the [Continual Learning Bench README](https://github.com/pgasawa/continual-learning-bench#readme) for setup instructions.
 
 ## Schedules
 
