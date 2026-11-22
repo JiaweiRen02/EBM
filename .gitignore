@@ -223,6 +223,7 @@ __marimo__/
 .streamlit/secrets.toml
 
 # Continual Learning Bench
+/results/
 __pycache__/
 *.log
 .DS_Store
