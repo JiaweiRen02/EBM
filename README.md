@@ -2,7 +2,7 @@
 
 This repository implements **Evolving Belief Memory (EBM)**. Across a stream of database questions or poker hands, a proposer suggests changes to memory, a validator checks them against evidence, and a solver uses the resulting claims to choose the next action. On Database, EBM can spend a query to verify a claim. On Poker, it learns from public opponent actions in completed hands.
 
-[Quickstart](#quickstart) · [Schedules](#schedules) · [Run the methods](#run-the-methods)
+[Paper](https://arxiv.org/abs/2612.06712) · [Quickstart](#quickstart) · [Schedules](#schedules) · [Run the methods](#run-the-methods)
 
 ## Quickstart
 
