@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EBM | Evolving Belief Memory for Continual Learning Agents</title>
+    <meta
+      name="description"
+      content="Follow an AI agent as it tests a mistaken SQL assumption. Explore Evolving Belief Memory, its evidence-based updates, and results on Database and Poker."
+    />
+    <meta name="citation_title" content="EBM: Evolving Belief Memory for Continual Learning Agents" />
+    <meta name="citation_author" content="Jiawei Ren" />
+    <meta name="citation_author" content="Zefan Cai" />
+    <meta name="citation_author" content="Junjie Hu" />
+    <meta name="citation_publication_date" content="2026/12/04" />
+    <meta name="citation_pdf_url" content="https://arxiv.org/pdf/2612.06712" />
+    <link rel="icon" href="mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="main.js" defer></script>
+  </head>
+  <body>
+    <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="paper" viewBox="0 0 24 24"><path d="M14 2H5v20h14V7zM14 2v6h5M9 12h6m-6 4h6" /></symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" /></symbol>
+      <symbol id="github" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M12 .7A11.6 11.6 0 0 0 8.33 23.3c.58.1.79-.26.79-.56v-2.16c-3.22.7-3.9-1.37-3.9-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.78 1.19 1.78 1.19 1.04 1.77 2.71 1.26 3.38.96.1-.75.4-1.26.73-1.55-2.57-.3-5.28-1.29-5.28-5.73 0-1.27.45-2.3 1.2-3.12-.12-.3-.52-1.47.11-3.07 0 0 .98-.32 3.2 1.19a11.1 11.1 0 0 1 5.79 0c2.21-1.51 3.19-1.19 3.19-1.19.64 1.6.24 2.77.12 3.07.75.82 1.19 1.85 1.19 3.12 0 4.45-2.71 5.43-5.3 5.72.42.36.79 1.06.79 2.14v3.2c0 .3.21.67.8.56A11.6 11.6 0 0 0 12 .7Z"
+        />
+      </symbol>
+      <symbol id="quote" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M3 5h8v8q0 6-7 7v-3q4-.8 4-4H3zm11 0h8v8q0 6-7 7v-3q4-.8 4-4h-5z"
+        />
+      </symbol>
+      <symbol id="db" viewBox="0 0 24 24">
+        <ellipse cx="12" cy="5" rx="8" ry="3" />
+        <path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0" />
+      </symbol>
+      <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4v16l12-8z" /></symbol>
+      <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14m8-14v14" /></symbol>
+      <symbol id="copy" viewBox="0 0 24 24">
+        <rect x="8" y="8" width="13" height="13" rx="2" />
+        <path d="M15 5V3H3v12h2" />
+      </symbol>
+    </svg>
+    <header>
+      <nav class="wide" aria-label="Main">
+        <a class="brand" href="#overview"><img src="mark.svg" alt="" width="34" height="34" />EBM</a>
+        <div class="navlinks">
+          <a href="#overview" aria-current="location">Overview</a>
+          <a href="#method">Method</a>
+          <a href="#results">Results</a>
+          <a href="#analysis">Analysis</a>
+          <a href="#citation">Citation</a>
+        </div>
+      </nav>
+    </header>
+    <main>
+      <div class="intro" id="overview">
+        <div class="hero wide">
+          <div class="title">
+            <h1>Evolving <em>Belief</em><br />Memory <small>for Continual Learning Agents</small></h1>
+            <p>
+              EBM lets agents learn across tasks with frozen model weights. Each belief carries the evidence
+              behind it, so the agent can revisit a guess when new observations arrive.
+            </p>
+            <div class="authors">Jiawei Ren <span>·</span> Zefan Cai <span>·</span> Junjie Hu</div>
+            <div class="affiliation">University of Wisconsin–Madison</div>
+            <div class="links">
+              <a class="button primary" href="https://arxiv.org/abs/2612.06712"
+                ><svg><use href="#paper" /></svg>Read paper<svg class="external"><use href="#arrow" /></svg
+              ></a>
+              <a class="button" href="https://github.com/JiaweiRen02/EBM"
+                ><svg><use href="#github" /></svg>GitHub</a
+              >
+              <a class="button" href="#citation"
+                ><svg><use href="#quote" /></svg>Cite</a
+              >
+            </div>
+          </div>
+          <figure class="demo" aria-label="Illustrative Database example, three tasks">
+            <div class="demo-head">
+              <span
+                ><svg><use href="#db" /></svg>Belief in motion</span
+              >
+              <button type="button" id="toggle">
+                <svg><use href="#play" /></svg><span>Play</span>
+              </button>
+            </div>
+            <div class="timeline" role="group" aria-label="Choose a database task">
+              <button type="button" aria-pressed="true">Task 1</button>
+              <button type="button" aria-pressed="false">Task 5</button>
+              <button type="button" aria-pressed="false">Task 9</button>
+            </div>
+            <div id="steps" aria-live="polite">
+              <div class="step">
+                <h2>How many office product reviews came from verified buyers?</h2>
+                <pre data-reveal><code><b>SELECT</b> vrf, <b>COUNT</b>(*) <b>FROM</b> fdbk_g1
+<b>GROUP BY</b> vrf <b>ORDER BY</b> vrf;</code></pre>
+                <div class="result" data-reveal>
+                  <b>SQL result</b><span>0 → 25,727</span><span>1 → 351,745</span>
+                </div>
+                <div class="answer">
+                  <div data-reveal><b>Agent answer</b>351,745 reviews</div>
+                  <div data-reveal><b>Evaluation</b><strong>Correct</strong></div>
+                </div>
+                <div class="belief" data-reveal>
+                  <div>Belief <span>Hypothesized</span></div>
+                  <p>Every review table marks purchases by verified buyers with <code>vrf = 1</code>.</p>
+                  <small><b>Evidence</b> So far, we’ve only seen 0 and 1 in office product reviews.</small>
+                </div>
+              </div>
+              <div class="step" aria-hidden="true">
+                <h2>How many electronics reviews came from verified buyers?</h2>
+                <pre data-reveal><code><b>SELECT COUNT</b>(*) <b>FROM</b> fdbk_g2
+<b>WHERE</b> vrf = 1;</code></pre>
+                <div class="result" data-reveal><b>SQL result</b><span>0 matching reviews</span></div>
+                <div class="answer">
+                  <div data-reveal><b>Agent answer</b>0 reviews</div>
+                  <div data-reveal>
+                    <b>Evaluation</b><strong class="wrong">Incorrect · 71,517 expected</strong>
+                  </div>
+                </div>
+                <div class="belief" data-reveal>
+                  <div>Revised belief <span>Hypothesized</span></div>
+                  <p>The office and electronics tables may use different values for <code>vrf</code>.</p>
+                  <small
+                    ><b>Evidence</b> The filter that worked for office products missed every verified
+                    electronics review.</small
+                  >
+                </div>
+              </div>
+              <div class="step" aria-hidden="true">
+                <h2>How many one-star electronics reviews came from verified buyers?</h2>
+                <pre data-reveal><code><b>SELECT</b> vrf, <b>COUNT</b>(*) <b>FROM</b> fdbk_g2
+<b>WHERE</b> rtg = 1 <b>GROUP BY</b> vrf <b>ORDER BY</b> vrf;</code></pre>
+                <div class="result" data-reveal>
+                  <b>SQL result</b><span>'false' → 809</span><span>'true' → 6,637</span>
+                </div>
+                <div class="answer">
+                  <div data-reveal><b>Agent answer</b>6,637 reviews</div>
+                  <div data-reveal><b>Evaluation</b><strong>Correct</strong></div>
+                </div>
+                <div class="belief" data-reveal>
+                  <div>Revised belief <span class="supported">Supported</span></div>
+                  <p>Use <code>1</code> for office products and <code>'true'</code> for electronics.</p>
+                  <small><b>Evidence</b> Task 1 returned 0 and 1. Task 9 returned 'false' and 'true'.</small>
+                </div>
+              </div>
+            </div>
+          </figure>
+        </div>
+      </div>
+      <article>
+        <section class="opening">
+          <h2>What should an agent remember?</h2>
+          <p>
+            An agent counts verified reviews for office products. It gets the right answer with
+            <code>vrf = 1</code>. A few tasks later, the same filter on electronics returns zero. The filter
+            missed <strong>all 71,517 verified reviews</strong>.
+          </p>
+          <p>
+            In the <a href="#overview">illustrative walkthrough</a>, the first answer was correct. The mistake
+            was extending a rule from one table to every table. Keeping the original evidence lets the agent
+            see where the rule came from. Keeping the question open gives it a reason to inspect the next
+            table.
+          </p>
+          <blockquote>A hypothesis can be worth remembering before it is worth believing.</blockquote>
+          <p>
+            We tested this idea by discarding open hypotheses after each question. On our 40-question Database
+            stream with Qwen3.8-27B, accuracy averaged 60.5% when the agent discarded them and
+            <a href="#retention">73.0% when it kept them</a>.
+          </p>
+        </section>
+        <section id="method">
+          <div class="kicker">Method</div>
+          <h2>How does EBM work?</h2>
+          <p>
+            EBM keeps a history of completed tasks and a separate set of beliefs about the environment. Each
+            belief records a proposition, its current status and the observations behind it. The agent updates
+            these beliefs once before tackling each new task.
+          </p>
+          <figure class="architecture">
+            <picture>
+              <source media="(max-width: 799px)" srcset="architecture-mobile.svg" />
+              <img
+                src="architecture.svg"
+                alt="The proposer combines the current task, history and prior beliefs to propose changes with evidence. The validator updates the belief state. The solver uses it alongside the task and raw history, then adds the completed interaction to history."
+              />
+            </picture>
+            <figcaption>
+              The proposer gathers evidence for a change. The validator decides whether to update memory. The
+              solver uses the resulting beliefs to act, and the next task starts with the new observations and
+              feedback. Adapted from <a href="https://arxiv.org/pdf/2612.06712#page=4">Figure 2</a>.
+            </figcaption>
+          </figure>
+          <p>
+            The available evidence depends on the task. In Database the proposer can spend one of the 15
+            queries available per question to check a proposition. Even a failed probe counts against the
+            budget. In Poker it has to use observations from completed hands. It cannot play an extra hand
+            just to test an opponent.
+          </p>
+          <p>
+            A new proposition with inconclusive evidence stays <em>hypothesized</em>. Later observations can
+            support it, contradict it or narrow its scope. In
+            <a href="https://arxiv.org/pdf/2612.06712#page=19">one Database example</a>, the agent believed
+            that <code>prc_usd</code> always equaled <code>prc/100</code>. Of 6,570 rows with a positive
+            price, 224 had a mismatch or a missing value. The agent revised “always” to “for most rows.”
+          </p>
+          <details>
+            <summary>How evidence changes a belief</summary>
+            <p>
+              The validator judges the evidence for each proposed change. The same verdict can have different
+              effects depending on the operation.
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Operation</th>
+                  <th scope="col">Support</th>
+                  <th scope="col">Refute</th>
+                  <th scope="col">Inconclusive</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Add</th>
+                  <td>Supported</td>
+                  <td>Contradicted</td>
+                  <td>Hypothesized</td>
+                </tr>
+                <tr>
+                  <th scope="row">Revalidate</th>
+                  <td>Supported</td>
+                  <td>Contradicted</td>
+                  <td>Preserve</td>
+                </tr>
+                <tr>
+                  <th scope="row">Replace</th>
+                  <td>Supported</td>
+                  <td>Preserve</td>
+                  <td>Hypothesized</td>
+                </tr>
+                <tr>
+                  <th scope="row">Invalidate</th>
+                  <td>Preserve</td>
+                  <td>Contradicted</td>
+                  <td>Preserve</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="note">
+              “Preserve” keeps the original proposition and its status. After a database migration, EBM also
+              marks prior beliefs as stale until it can reassess them.
+              <a href="https://arxiv.org/pdf/2612.06712#page=23">Table 10</a>
+            </p>
+          </details>
+        </section>
+        <section id="results">
+          <div class="kicker">Results</div>
+          <h2>Does better memory improve performance?</h2>
+          <p>
+            We adapted two environments from
+            <a href="https://github.com/pgasawa/continual-learning-bench">Continual Learning Bench</a>. In
+            <strong>Database</strong>, agents answer 40 questions with a schema migration halfway through. In
+            <strong>Poker</strong>, agents play 60 hands of heads-up Texas Hold’em, facing a different
+            opponent every 20 hands.
+          </p>
+          <p>
+            With Qwen3.8-27B, moving from in-context learning (ICL) to EBM raised mean Database reward from
+            <strong>16.79 to 25.16</strong>. Mean Poker winnings rose from
+            <strong>78.40 to 141.06</strong> big blinds.
+          </p>
+          <figure class="compare">
+            <div class="models" role="group" aria-label="Choose a backbone model">
+              <button type="button" aria-pressed="true">Qwen3.8-27B</button>
+              <button type="button" aria-pressed="false">Sonnet 4.6</button>
+              <button type="button" aria-pressed="false">Opus 4.8</button>
+            </div>
+            <div id="charts" aria-live="polite"></div>
+            <figcaption>
+              Mean cumulative reward ± standard deviation. Each chart has its own scale starting at zero. Five
+              runs per setting, except ACE and Mem0 on Opus 4.8, with three completed runs each.
+              <a href="https://arxiv.org/pdf/2612.06712#page=6">Table 1</a>
+            </figcaption>
+          </figure>
+          <p>
+            EBM earned the highest mean Database reward on all three models. In Poker, EBM led on Claude
+            Sonnet 4.6 and Opus 4.8. Adapted Tycho led on Qwen, with substantial variation across runs.
+          </p>
+          <details>
+            <summary>Scoring, history windows and baselines</summary>
+            <p>
+              A correct Database answer earns <code>1 − q/15</code>, where <code>q</code> counts exploratory
+              queries, including verification. Incorrect answers earn zero. Poker reward is net profit in big
+              blinds (BB) across 20 hands each against Tom, Alex and Adam.
+            </p>
+            <p>
+              ICL retains up to 40 previous Database questions or 30 Poker hands. EBM keeps a 20-task history
+              window alongside persistent beliefs. ICL + ReAct adds step-by-step reasoning. ACE maintains a
+              playbook, Dynamic Cheatsheet (DC) updates notes, and Mem0 retrieves stored memories. The adapted
+              Tycho agents used a text notepad.
+            </p>
+          </details>
+          <details>
+            <summary>How many tokens does EBM use?</summary>
+            <p>
+              Repeatedly passing old proposal plans to the solver and proposer adds cost. We removed those
+              plans, keeping the interactions and evidence checks. On Database we also tested removing the
+              solver’s raw history.
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Qwen3.8-27B</th>
+                  <th scope="col">Database<br />tokens</th>
+                  <th scope="col">Reward</th>
+                  <th scope="col">Poker<br />tokens</th>
+                  <th scope="col">BB</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">ICL</th>
+                  <td>4.206M</td>
+                  <td>16.79</td>
+                  <td>3.276M</td>
+                  <td>78.40</td>
+                </tr>
+                <tr>
+                  <th scope="row">EBM</th>
+                  <td>5.473M</td>
+                  <td>25.16</td>
+                  <td>13.646M</td>
+                  <td>141.06</td>
+                </tr>
+                <tr>
+                  <th scope="row">No old plans</th>
+                  <td>4.164M</td>
+                  <td>23.52</td>
+                  <td>3.979M</td>
+                  <td>196.90</td>
+                </tr>
+                <tr>
+                  <th scope="row">Also prune history</th>
+                  <td>2.694M</td>
+                  <td>24.44</td>
+                  <td>—</td>
+                  <td>—</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="note">
+              Mean total input and output tokens per run, in millions. Dashes indicate unreported results.
+              <a href="https://arxiv.org/pdf/2612.06712#page=16">Table 6</a>
+            </p>
+          </details>
+        </section>
+        <section id="analysis">
+          <div class="kicker">Analysis</div>
+          <h2>Can a fresh solver use another agent’s memory?</h2>
+          <p>
+            Before each task, we gave a fresh Qwen3.8-27B solver the memory a previous agent had built up to
+            that point. It saw no earlier interaction history. We compared its reward with the same solver
+            tackling the same task with empty memory.
+          </p>
+          <table>
+            <caption>
+              Change in mean reward from replaying saved memory
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Memory source</th>
+                <th scope="col">Database<br />per question</th>
+                <th scope="col">Poker<br />BB per hand</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="highlight">
+                <th scope="row">EBM</th>
+                <td>+0.318</td>
+                <td>+0.670</td>
+              </tr>
+              <tr>
+                <th scope="row">Tycho (adapted)</th>
+                <td>+0.301</td>
+                <td>+0.290</td>
+              </tr>
+              <tr>
+                <th scope="row">Dynamic Cheatsheet</th>
+                <td>+0.288</td>
+                <td>−1.468</td>
+              </tr>
+              <tr>
+                <th scope="row">ACE</th>
+                <td>+0.084</td>
+                <td>−0.240</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="note">
+            Mean paired difference over five runs. Poker differences varied substantially across runs.
+            <a href="https://arxiv.org/pdf/2612.06712#page=7">Figure 3</a>
+          </p>
+          <p>
+            With EBM, cumulative Database reward rose from 11.07 to 23.80. On Poker, an extra 0.670 BB per
+            hand adds up to about <strong>40 big blinds over 60 hands</strong>. The same test with DC and ACE
+            produced losses relative to empty memory of about 88 and 14 big blinds, respectively.
+          </p>
+          <h2 id="retention">What do we lose by dropping open questions?</h2>
+          <p>
+            We ran the same 40 Database questions with two changes to what Qwen3.8-27B could remember. In one
+            version, we kept only validated proposition text, removing status and accumulated evidence. In
+            another, we kept the normal update procedure but discarded unresolved propositions after each
+            task.
+          </p>
+          <figure class="accuracy">
+            <h3>Database accuracy</h3>
+            <div>
+              <span>Proposition text only</span
+              ><meter aria-hidden="true" min="0" max="100" value="55.5">55.5%</meter><b>55.5%</b>
+            </div>
+            <div>
+              <span>No open propositions</span
+              ><meter aria-hidden="true" min="0" max="100" value="60.5">60.5%</meter><b>60.5%</b>
+            </div>
+            <div>
+              <span>Full EBM</span><meter aria-hidden="true" min="0" max="100" value="73">73%</meter
+              ><b>73.0%</b>
+            </div>
+            <figcaption>
+              Five-run means. Standard deviations were 8.37, 9.08 and 8.20 percentage points, respectively.
+              <a href="https://arxiv.org/pdf/2612.06712#page=8">Table 2</a>
+            </figcaption>
+          </figure>
+          <p>
+            Keeping unresolved propositions improved mean accuracy by <strong>12.5 percentage points</strong>.
+            One example shows how a proposition can outlive the question that prompted it. In task 21, the
+            agent proposed that <code>items_g2.img_ct</code> counted images. Evidence in task 25 supported the
+            idea. Later, the agent used that field to answer a question correctly with a single SQL query.
+          </p>
+          <details>
+            <summary>Accuracy, query use and reward by variant</summary>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Memory retained</th>
+                  <th scope="col">Accuracy</th>
+                  <th scope="col">Queries</th>
+                  <th scope="col">Reward</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Text only</th>
+                  <td>55.5%</td>
+                  <td>2.37</td>
+                  <td>0.4673</td>
+                </tr>
+                <tr>
+                  <th scope="row">No open propositions</th>
+                  <td>60.5%</td>
+                  <td>2.23</td>
+                  <td>0.5170</td>
+                </tr>
+                <tr class="highlight">
+                  <th scope="row">Full EBM</th>
+                  <td>73.0%</td>
+                  <td>2.09</td>
+                  <td>0.6290</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="note">
+              Queries and reward are averages per question. The full system answered more questions correctly
+              while spending fewer queries per question.
+            </p>
+          </details>
+          <h2>Where did the 39 hypotheses end up?</h2>
+          <p>
+            Across five Database runs, the agent eventually resolved 29 of its 39 initially open propositions.
+            Nine needed a revision before the evidence supported them.
+          </p>
+          <figure class="outcomes">
+            <div class="distribution" aria-hidden="true">
+              <span>18</span><span>9</span><span>2</span><span>10</span>
+            </div>
+            <ul>
+              <li>18 supported as written</li>
+              <li>9 supported after revision</li>
+              <li>2 contradicted</li>
+              <li>10 still open</li>
+            </ul>
+          </figure>
+          <p>
+            How often did those judgments match the database? In a separate check, we hid the agent’s status
+            labels and asked GPT-6-Astra to compare 119 propositions against ground truth. It judged
+            <strong>85 of 95</strong> supported propositions and <strong>11 of 15</strong> open propositions
+            true. It judged all 9 contradicted propositions false. The
+            <a href="https://arxiv.org/pdf/2612.06712#page=9">full breakdown</a> shows why even a supported
+            proposition can merit another check.
+          </p>
+          <details>
+            <summary>Does showing the labels help the solver?</summary>
+            <p>
+              We replayed one learned memory three times per condition. Hiding labels did not reduce mean
+              reward (0.6450 hidden versus 0.6217 shown). The labels had already shaped which propositions the
+              agent retained. This test only measures what happens when the solver can read them.
+              <a href="https://arxiv.org/pdf/2612.06712#page=18">Table 7</a>
+            </p>
+          </details>
+          <h2>When does learning turn into reuse?</h2>
+          <p>
+            We arranged a separate 30-question Database stream so the first 20 questions exposed 54 of the 57
+            properties needed later. By question 20, EBM had captured 60% of the properties needed for the
+            final ten.
+          </p>
+          <p>
+            We froze memory at three points and gave each snapshot to a fresh Qwen3.8-27B solver for questions
+            21–30. It had no prior history and could make no further memory updates.
+          </p>
+          <figure class="checkpoints">
+            <h3>Mean reward per question on tasks 21–30</h3>
+            <div class="columns">
+              <div style="--value: 0.309"><b>0.309</b><span>Empty</span></div>
+              <div style="--value: 0.555"><b>0.555</b><span>After Q5</span></div>
+              <div style="--value: 0.537"><b>0.537</b><span>After Q10</span></div>
+              <div style="--value: 0.605"><b>0.605</b><span>After Q20</span></div>
+            </div>
+            <figcaption>
+              Each frozen snapshot improved mean reward over empty memory, though the Q10 mean was slightly
+              lower than Q5. Standard errors across five runs were 0.024, 0.020, 0.019 and 0.043,
+              respectively. <a href="https://arxiv.org/pdf/2612.06712#page=8">Figure 4</a>
+            </figcaption>
+          </figure>
+          <p>
+            When we let the agent keep learning on this stream, the agent proposed 1.35 new beliefs per
+            question in the first 20 questions and just 0.30 in the final ten. Verification queries fell from
+            0.61 to 0.10 per question. As familiar conventions reappeared, the agent spent less effort
+            checking them.
+          </p>
+          <p>
+            To reproduce the experiments, start with the
+            <a href="https://github.com/JiaweiRen02/EBM#quickstart">setup guide</a> and the
+            <a href="https://github.com/JiaweiRen02/EBM#run-the-methods">Database and Poker commands</a>.
+          </p>
+        </section>
+        <section id="citation">
+          <div class="cite-head">
+            <h2>Citation</h2>
+            <button class="button" id="copy-citation" type="button">
+              <svg><use href="#copy" /></svg><span aria-live="polite">Copy BibTeX</span>
+            </button>
+          </div>
+          <pre id="bibtex">
+@misc{ren2026ebm,
+  title = {{EBM}: Evolving Belief Memory for Continual Learning Agents},
+  author = {Jiawei Ren and Zefan Cai and Junjie Hu},
+  year = {2026},
+  eprint = {2612.06712},
+  archivePrefix = {arXiv},
+  primaryClass = {cs.AI},
+  url = {https://arxiv.org/abs/2612.06712}
+}</pre>
+        </section>
+      </article>
+    </main>
+    <footer class="wide">
+      <span>EBM · University of Wisconsin–Madison</span>
+      <a href="#overview">Back to top ↑</a>
+    </footer>
+  </body>
+</html>

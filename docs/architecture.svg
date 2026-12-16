@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1090 355" font-family="Arial, sans-serif" font-size="16" fill="#173737" text-anchor="middle">
+  <title>Evolving Belief Memory</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#284949"/>
+    </marker>
+    <marker id="context" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#007468"/>
+    </marker>
+    <g id="db" fill="none" stroke="currentColor" stroke-width="2">
+      <ellipse cy="-8" rx="10" ry="4"/>
+      <path d="M-10-8V8a10 4 0 0 0 20 0V-8M-10 0a10 4 0 0 0 20 0"/>
+    </g>
+    <g id="agent" fill="none" stroke="#00695c" stroke-width="2">
+      <rect x="-12" y="-8" width="24" height="19" rx="5"/>
+      <path d="M0-8v-4M-5-2v4m10-4v4M-4 6h8"/>
+      <circle cy="-14" r="2"/>
+    </g>
+  </defs>
+
+  <rect x="230" y="60" width="658" height="240" rx="16" fill="#f1f8f4" stroke="#97c8b5"/>
+  <text x="559" y="89" fill="#00695c" font-size="19" font-weight="bold">Belief update</text>
+  <rect x="8" y="96" width="176" height="170" rx="13" fill="#faf9f4" stroke="#c6cec6"/>
+  <text x="96" y="29" font-weight="bold">Task sequence</text>
+  <g font-size="17">
+    <use href="#db" x="96" y="124" color="#00695c"/>
+    <text x="96" y="157">Experience H<tspan dy="4" font-size="13">t−1</tspan></text>
+    <rect x="24" y="188" width="144" height="55" rx="7" fill="white" stroke="#bccac3"/>
+    <text x="96" y="221">Task x<tspan dy="4" font-size="13">t</tspan></text>
+  </g>
+
+  <g fill="none" stroke="#007468" stroke-width="1.8" stroke-dasharray="6 5" marker-end="url(#context)">
+    <path d="M184 124H205V24H1006V154"/>
+    <path d="M784 154V116H336V154"/>
+    <path d="M546 116V154"/>
+  </g>
+  <circle cx="546" cy="116" r="3" fill="#007468"/>
+  <g fill="#00695c">
+    <rect x="486" y="11" width="182" height="26" fill="white"/>
+    <text x="577" y="29">Task and raw history</text>
+    <rect x="594" y="102" width="149" height="28" fill="#f1f8f4"/>
+    <text x="668" y="121">Prior beliefs B<tspan dy="4" font-size="12">t−1</tspan></text>
+  </g>
+
+  <g stroke="#284949" stroke-width="2" fill="none" marker-end="url(#arrow)">
+    <path d="M96 41V95"/>
+    <path d="M184 182H259"/>
+    <path d="M412 182H469"/>
+    <path d="M622 182H697"/>
+    <path d="M870 182H935"/>
+    <path d="M319 211V243"/>
+    <path d="M352 243V211"/>
+    <path d="M1006 211V333H96V267"/>
+  </g>
+  <g fill="white" stroke="#84b7a6" stroke-width="1.4">
+    <rect x="260" y="155" width="152" height="55" rx="9"/>
+    <rect x="470" y="155" width="152" height="55" rx="9"/>
+    <rect x="936" y="155" width="140" height="55" rx="9"/>
+    <rect x="260" y="244" width="326" height="38" rx="8"/>
+  </g>
+  <rect x="698" y="155" width="172" height="55" rx="9" fill="#163738"/>
+  <use href="#agent" x="288" y="183"/>
+  <use href="#agent" x="498" y="183"/>
+  <use href="#db" x="726" y="183" color="#a4dcc9"/>
+  <use href="#agent" x="966" y="183"/>
+  <g font-weight="bold" font-size="18">
+    <text x="356" y="189">Proposer</text>
+    <text x="566" y="189">Validator</text>
+    <text x="804" y="189" fill="white">Belief state</text>
+    <text x="1025" y="189">Solver</text>
+  </g>
+  <g font-size="15" fill="#415d59">
+    <text x="441" y="143">Change + evidence</text>
+    <text x="660" y="143">Guarded update</text>
+    <text x="660" y="204">B<tspan dy="4" font-size="12">t−1</tspan><tspan dy="-4"> → B</tspan><tspan dy="4" font-size="12">t</tspan></text>
+  </g>
+  <text x="423" y="269">History retrieval or permitted probe</text>
+  <rect x="335" y="320" width="443" height="27" fill="white"/>
+  <text x="556" y="339">Append actions, observations and feedback to history H<tspan dy="4" font-size="12">t</tspan></text>
+</svg>
